@@ -111,15 +111,6 @@ public final class DreameVacuumMapState {
                 return null;
             }
             Frame incoming = decoded.frame;
-            Frame embeddedSaved = decoded.saved;
-            if (embeddedSaved != null) {
-                rememberSavedMap(embeddedSaved);
-            }
-            RoomInfo cachedRooms = savedRooms;
-            if (incoming.roomNames.isEmpty() && cachedRooms != null && savedRoomsMapId != null
-                    && (incoming.mapId == savedRoomsMapId || roomSegmentsMatch(incoming, cachedRooms.names))) {
-                incoming = withRoomNames(incoming, cachedRooms.names, cachedRooms.diagnostic);
-            }
             Frame base = current;
             if (base != null && base.mapId == incoming.mapId && incoming.frameId <= base.frameId) {
                 if (base.frameId - incoming.frameId > SESSION_RESET_FRAME_GAP) {
@@ -147,6 +138,16 @@ public final class DreameVacuumMapState {
                     return null;
                 }
                 incoming = merge(base, incoming);
+            }
+            // Only an accepted frame may replace the cached saved map; a late frame must not restore an older one.
+            Frame embeddedSaved = decoded.saved;
+            if (embeddedSaved != null) {
+                rememberSavedMap(embeddedSaved);
+            }
+            RoomInfo cachedRooms = savedRooms;
+            if (incoming.roomNames.isEmpty() && cachedRooms != null && savedRoomsMapId != null
+                    && (incoming.mapId == savedRoomsMapId || roomSegmentsMatch(incoming, cachedRooms.names))) {
+                incoming = withRoomNames(incoming, cachedRooms.names, cachedRooms.diagnostic);
             }
             Frame saved = savedMap;
             boolean showSaved = saved != null && !hasPixels(incoming);
@@ -176,6 +177,7 @@ public final class DreameVacuumMapState {
                 return null;
             }
             Integer selectedId = integer(root.get("curr_id"));
+            boolean forgotOtherFloor = selectedId != null && forgetSavedMapUnless(selectedId);
             Frame selected = null;
             for (int i = 0; i < maps.size(); i++) {
                 if (maps.get(i) instanceof JsonObject entry && entry.get("map") instanceof JsonPrimitive map
@@ -190,8 +192,9 @@ public final class DreameVacuumMapState {
                 }
             }
             if (selected == null) {
-                diagnostic = "map-list-no-matching-map/maps=" + maps.size();
-                return null;
+                diagnostic = "map-list-no-matching-map/selected=" + selectedId + "/maps=" + maps.size();
+                Frame live = current;
+                return forgotOtherFloor && live != null && !hasPixels(live) ? render(live) : null;
             }
             rememberSavedMap(selected);
             Frame live = current;
@@ -220,6 +223,26 @@ public final class DreameVacuumMapState {
             diagnostic = "map-list-processing-failed/type=" + e.getClass().getSimpleName() + "/chars=" + raw.length();
             return null;
         }
+    }
+
+    /**
+     * Drops the cached saved map and room names when they belong to another map than the selected one, so an
+     * unavailable selection cannot leave the previous floor in place.
+     *
+     * @return whether a cached saved map was dropped
+     */
+    private boolean forgetSavedMapUnless(int mapId) {
+        Integer roomsMapId = savedRoomsMapId;
+        if (roomsMapId != null && roomsMapId != mapId) {
+            savedRooms = null;
+            savedRoomsMapId = null;
+        }
+        Frame saved = savedMap;
+        if (saved != null && saved.mapId != mapId) {
+            savedMap = null;
+            return true;
+        }
+        return false;
     }
 
     private void rememberSavedMap(Frame saved) {
