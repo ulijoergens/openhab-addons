@@ -46,6 +46,7 @@ import com.google.gson.JsonPrimitive;
  * Reconstructs bounded vacuum I/P map frames and renders matching SVG and PNG images.
  *
  * @author Ronny Grun - Initial contribution
+ * @author Uli Joergens - Use embedded saved map when the live frame has no pixels
  */
 @NonNullByDefault
 public final class DreameVacuumMapState {
@@ -62,6 +63,7 @@ public final class DreameVacuumMapState {
     private @Nullable Frame current;
     private @Nullable RoomInfo savedRooms;
     private @Nullable Integer savedRoomsMapId;
+    private @Nullable Frame savedMap;
     private boolean needsBase = true;
     private String diagnostic = "waiting-for-base";
 
@@ -79,6 +81,9 @@ public final class DreameVacuumMapState {
     private record RoomInfo(Map<Integer, String> names, String diagnostic) {
     }
 
+    private record Decoded(Frame frame, @Nullable Frame saved, String savedDiagnostic) {
+    }
+
     public boolean needsBase() {
         return needsBase;
     }
@@ -87,6 +92,7 @@ public final class DreameVacuumMapState {
         current = null;
         savedRooms = null;
         savedRoomsMapId = null;
+        savedMap = null;
         needsBase = true;
         diagnostic = "waiting-for-base";
     }
@@ -98,11 +104,16 @@ public final class DreameVacuumMapState {
 
     public @Nullable Images accept(String encoded) {
         try {
-            Frame incoming = decode(encoded);
-            if (incoming == null) {
+            Decoded decoded = decodeFrame(encoded, true);
+            if (decoded == null) {
                 needsBase = true;
                 diagnostic = "decode-rejected/chars=" + encoded.length();
                 return null;
+            }
+            Frame incoming = decoded.frame;
+            Frame embeddedSaved = decoded.saved;
+            if (embeddedSaved != null) {
+                rememberSavedMap(embeddedSaved);
             }
             RoomInfo cachedRooms = savedRooms;
             if (incoming.roomNames.isEmpty() && cachedRooms != null && savedRoomsMapId != null
@@ -137,12 +148,16 @@ public final class DreameVacuumMapState {
                 }
                 incoming = merge(base, incoming);
             }
-            Images images = render(incoming);
+            Frame saved = savedMap;
+            boolean showSaved = saved != null && !hasPixels(incoming);
+            Frame shown = saved != null && showSaved ? onSavedMap(incoming, saved) : incoming;
+            Images images = render(shown);
             current = incoming;
             needsBase = false;
             diagnostic = "published/type=" + (char) incoming.type + "/map=" + incoming.mapId + "/frame="
                     + incoming.frameId + "/grid=" + incoming.grid + "/size=" + incoming.width + "x" + incoming.height
-                    + "/roomMetadata=" + incoming.roomMetadata;
+                    + "/roomMetadata=" + shown.roomMetadata + "/rism=" + decoded.savedDiagnostic + "/display="
+                    + (saved != null && showSaved ? "saved-map=" + saved.mapId : "live");
             return images;
         } catch (RuntimeException | DataFormatException | IOException e) {
             needsBase = true;
@@ -174,13 +189,22 @@ public final class DreameVacuumMapState {
                     }
                 }
             }
-            if (selected == null || selected.roomNames.isEmpty()) {
+            if (selected == null) {
+                diagnostic = "map-list-no-matching-map/maps=" + maps.size();
+                return null;
+            }
+            rememberSavedMap(selected);
+            Frame live = current;
+            if (live != null && !hasPixels(live)) {
+                Images images = render(onSavedMap(live, selected));
+                diagnostic = "published-saved-map/live=" + live.mapId + "/saved=" + selected.mapId + "/rooms="
+                        + selected.roomNames.size();
+                return images;
+            }
+            if (selected.roomNames.isEmpty()) {
                 diagnostic = "map-list-no-matching-room-metadata/maps=" + maps.size();
                 return null;
             }
-            savedRoomsMapId = selected.mapId;
-            savedRooms = new RoomInfo(selected.roomNames, selected.roomMetadata);
-            Frame live = current;
             if (live == null || selected.mapId != live.mapId && !roomSegmentsMatch(live, selected.roomNames)) {
                 diagnostic = "map-list-room-metadata-cached/map=" + selected.mapId + "/rooms="
                         + selected.roomNames.size();
@@ -196,6 +220,34 @@ public final class DreameVacuumMapState {
             diagnostic = "map-list-processing-failed/type=" + e.getClass().getSimpleName() + "/chars=" + raw.length();
             return null;
         }
+    }
+
+    private void rememberSavedMap(Frame saved) {
+        savedMap = saved;
+        if (!saved.roomNames.isEmpty()) {
+            savedRoomsMapId = saved.mapId;
+            savedRooms = new RoomInfo(saved.roomNames, saved.roomMetadata);
+        }
+    }
+
+    /**
+     * Some models (e.g. X50) can send live frames without pixel data while the floor plan is only available as the
+     * saved map. Draws the saved map with the live robot, dock and path; positions are absolute coordinates, so they
+     * fit the saved map's geometry.
+     */
+    private static Frame onSavedMap(Frame live, Frame saved) {
+        return new Frame(live.mapId, live.frameId, live.type, saved.grid, saved.left, saved.top, saved.width,
+                saved.height, live.robotX, live.robotY, live.robotAngle, live.dockX, live.dockY, saved.pixels,
+                saved.version3, saved.frameMap, live.path, saved.roomNames, saved.roomMetadata);
+    }
+
+    private static boolean hasPixels(Frame frame) {
+        for (byte value : frame.pixels) {
+            if (value != 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static @Nullable Integer integer(@Nullable JsonElement value) {
@@ -224,6 +276,11 @@ public final class DreameVacuumMapState {
     }
 
     private static @Nullable Frame decode(String encoded) throws DataFormatException {
+        Decoded decoded = decodeFrame(encoded, false);
+        return decoded == null ? null : decoded.frame;
+    }
+
+    private static @Nullable Decoded decodeFrame(String encoded, boolean withSavedMap) throws DataFormatException {
         if (encoded.length() > 2 * MAX_DATA || encoded.contains(",")) {
             return null;
         }
@@ -264,10 +321,26 @@ public final class DreameVacuumMapState {
         boolean version3 = metadata.has("saveMapId") || metadata.has("curtain");
         boolean frameMap = metadata.has("fsm") && metadata.get("fsm").getAsInt() == 1;
         RoomInfo rooms = parseRoomInfo(metadata);
-        return new Frame(number(raw, 0), number(raw, 2), raw[4], grid, number(raw, 23), number(raw, 25), width, height,
-                number(raw, 5), number(raw, 7), number(raw, 9), number(raw, 11), number(raw, 13),
+        Frame saved = null;
+        String savedDiagnostic = "absent";
+        // "rism" carries the complete saved map in the same encoding; "ris" is the saved-map status.
+        if (withSavedMap && metadata.get("rism") instanceof JsonPrimitive rism && rism.isString()) {
+            try {
+                saved = decode(rism.getAsString());
+                savedDiagnostic = saved == null ? "rejected"
+                        : "map=" + saved.mapId + "/rooms=" + saved.roomNames.size();
+            } catch (RuntimeException | DataFormatException e) {
+                savedDiagnostic = "invalid";
+            }
+        }
+        if (withSavedMap && metadata.get("ris") instanceof JsonPrimitive ris) {
+            savedDiagnostic += "/ris=" + ris.getAsString();
+        }
+        Frame frame = new Frame(number(raw, 0), number(raw, 2), raw[4], grid, number(raw, 23), number(raw, 25), width,
+                height, number(raw, 5), number(raw, 7), number(raw, 9), number(raw, 11), number(raw, 13),
                 Arrays.copyOfRange(raw, 27, imageEnd), version3, frameMap, parsePath(metadata), rooms.names(),
                 rooms.diagnostic());
+        return new Decoded(frame, saved, savedDiagnostic);
     }
 
     private static RoomInfo parseRoomInfo(JsonObject metadata) {
