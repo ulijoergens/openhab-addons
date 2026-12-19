@@ -25,7 +25,7 @@ import com.google.gson.annotations.SerializedName;
  * @author Uli Jörgens - Initial contribution
  */
 @NonNullByDefault
-public record AnthropicRequest(String model, @SerializedName("max_tokens") int maxTokens, @Nullable String system,
+public record AnthropicRequest(String model, @SerializedName("max_tokens") int maxTokens, @Nullable Object system,
         List<AnthropicMessage> messages, @Nullable List<AnthropicTool> tools, @Nullable Thinking thinking,
         @SerializedName("output_config") @Nullable OutputConfig outputConfig,
         @SerializedName("cache_control") @Nullable CacheControl cacheControl, @Nullable String fallbacks) {
@@ -40,6 +40,17 @@ public record AnthropicRequest(String model, @SerializedName("max_tokens") int m
      * Output configuration holding the effort level.
      */
     public record OutputConfig(String effort) {
+    }
+
+    /**
+     * A text block of a system prompt that is sent as a list of blocks.
+     */
+    public record SystemBlock(String type, String text,
+            @SerializedName("cache_control") @Nullable CacheControl cacheControl) {
+
+        public static SystemBlock text(String text, @Nullable CacheControl cacheControl) {
+            return new SystemBlock("text", text, cacheControl);
+        }
     }
 
     /**

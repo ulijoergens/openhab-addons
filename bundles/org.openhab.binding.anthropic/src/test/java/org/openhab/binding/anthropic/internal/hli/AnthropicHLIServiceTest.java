@@ -139,7 +139,7 @@ public class AnthropicHLIServiceTest {
 
     @Test
     public void parallelToolCallsAreAnsweredInOneTurnAndRecorded() throws Exception {
-        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any())).thenAnswer(invocation -> {
+        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any())).thenAnswer(invocation -> {
             List<AnthropicMessage> messages = invocation.getArgument(0);
             sentMessages.add(List.copyOf(messages));
             if (sentMessages.size() == 1) {
@@ -181,7 +181,8 @@ public class AnthropicHLIServiceTest {
 
     @Test
     public void refusalWithoutTextReturnsLocalizedAnswer() throws Exception {
-        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any())).thenReturn(response("refusal", "[]"));
+        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any()))
+                .thenReturn(response("refusal", "[]"));
         Conversation conversation = new Conversation("test");
         conversation.addMessage(ConversationRole.USER, "Something harmful");
 
@@ -193,7 +194,7 @@ public class AnthropicHLIServiceTest {
 
     @Test
     public void turnLimitStopsEndlessToolLoops() throws Exception {
-        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any()))
+        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any()))
                 .thenAnswer(invocation -> response("tool_use", "[{\"type\":\"tool_use\",\"id\":\"toolu_"
                         + System.nanoTime() + "\",\"name\":\"Item_State\",\"input\":{\"item\":\"Lamp1\"}}]"));
         Conversation conversation = new Conversation("test");
@@ -201,14 +202,14 @@ public class AnthropicHLIServiceTest {
 
         assertThrows(InterpretationException.class, () -> service.interpret(Locale.ENGLISH,
                 new InterpreterContext(conversation, List.of(stateTool()), null, "You control a smart home.")));
-        verify(apiClient, times(10)).sendMessages(anyList(), anyList(), anyString(), any());
+        verify(apiClient, times(10)).sendMessages(anyList(), anyList(), anyString(), any(), any());
     }
 
     @Test
     public void apiErrorMessageIsShownToTheUserAndReportedOnTheThing() throws Exception {
         AnthropicApiException error = new AnthropicApiException("Messages request failed with HTTP 400", 400,
                 "Your credit balance is too low to access the Anthropic API.");
-        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any())).thenThrow(error);
+        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any())).thenThrow(error);
         Conversation conversation = new Conversation("test");
         conversation.addMessage(ConversationRole.USER, "Hello");
 
@@ -223,7 +224,7 @@ public class AnthropicHLIServiceTest {
 
     @Test
     public void successfulRequestIsReportedOnTheThing() throws Exception {
-        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any()))
+        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any()))
                 .thenReturn(response("end_turn", "[{\"type\":\"text\",\"text\":\"Hi\"}]"));
         Conversation conversation = new Conversation("test");
         conversation.addMessage(ConversationRole.USER, "Hello");
@@ -250,5 +251,19 @@ public class AnthropicHLIServiceTest {
                 () -> unconfigured.interpret(Locale.ENGLISH,
                         new InterpreterContext(conversation, List.of(), null, "You control a smart home.")));
         assertEquals("Cannot interpret due to missing configuration.", e.getMessage());
+    }
+
+    @Test
+    public void locationIsSentBehindTheCacheBreakpoint() throws Exception {
+        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any()))
+                .thenReturn(response("end_turn", "[{\"type\":\"text\",\"text\":\"Done.\"}]"));
+        Conversation conversation = new Conversation("test");
+        conversation.addMessage(ConversationRole.USER, "Turn on the light");
+
+        service.interpret(Locale.ENGLISH,
+                new InterpreterContext(conversation, List.of(), "LivingRoom", "You control a smart home."));
+
+        verify(apiClient).sendMessages(anyList(), anyList(), eq("You control a smart home."),
+                eq("Your location (item name): LivingRoom"), any());
     }
 }

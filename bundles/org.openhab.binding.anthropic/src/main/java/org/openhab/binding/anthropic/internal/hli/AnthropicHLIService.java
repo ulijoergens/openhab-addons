@@ -183,10 +183,12 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         if (!tools.isEmpty()) {
             systemMessage = systemMessage.trim() + "\n\n" + TOOL_GUIDANCE;
         }
+        // The location differs between voice satellites; it is sent behind the cache breakpoint, so that all
+        // satellites share the cached tools and items.
         String locationItem = interpreterContext.locationItem();
-        if (locationItem != null && !locationItem.isBlank()) {
-            systemMessage = systemMessage.trim() + "\n\nYour location (item name): " + locationItem;
-        }
+        String locationContext = locationItem != null && !locationItem.isBlank()
+                ? "Your location (item name): " + locationItem
+                : null;
 
         Conversation conversation = interpreterContext.conversation();
         List<AnthropicTool> anthropicTools = AnthropicMessageMapper.toTools(tools);
@@ -205,7 +207,7 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         for (int turn = 1; turn <= maxTurns; turn++) {
             AnthropicResponse response;
             try {
-                response = apiClient.sendMessages(messages, anthropicTools, systemMessage, settings);
+                response = apiClient.sendMessages(messages, anthropicTools, systemMessage, locationContext, settings);
                 anthropicHandler.reportRequestResult(null);
             } catch (AnthropicApiException e) {
                 throw requestFailed(anthropicHandler, locale, e);
