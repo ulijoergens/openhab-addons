@@ -27,7 +27,6 @@ import org.openhab.binding.anthropic.internal.api.AnthropicApiClient;
 import org.openhab.binding.anthropic.internal.api.AnthropicApiException;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicModel;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicResponse;
-import org.openhab.binding.anthropic.internal.hli.AnthropicHLIService;
 import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.thing.Channel;
@@ -192,6 +191,6 @@ public class AnthropicHandler extends BaseThingHandler {
 
     @Override
     public Collection<Class<? extends ThingHandlerService>> getServices() {
-        return List.of(AnthropicModelOptionProvider.class, AnthropicActions.class, AnthropicHLIService.class);
+        return List.of(AnthropicModelOptionProvider.class, AnthropicActions.class);
     }
 }

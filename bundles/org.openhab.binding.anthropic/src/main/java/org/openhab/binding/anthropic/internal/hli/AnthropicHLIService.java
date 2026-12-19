@@ -16,6 +16,7 @@ import static org.openhab.binding.anthropic.internal.AnthropicBindingConstants.*
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -36,8 +37,9 @@ import org.openhab.binding.anthropic.internal.api.dto.AnthropicMessage;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicResponse;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicTool;
 import org.openhab.core.i18n.TranslationProvider;
-import org.openhab.core.thing.binding.ThingHandler;
-import org.openhab.core.thing.binding.ThingHandlerService;
+import org.openhab.core.thing.Thing;
+import org.openhab.core.thing.ThingRegistry;
+import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
@@ -63,12 +65,16 @@ import com.google.gson.reflect.TypeToken;
 
 /**
  * The {@link AnthropicHLIService} is a {@link HumanLanguageInterpreter} implementation based on Anthropic Claude.
+ * <p>
+ * It uses the handler of an {@code account} Thing, which it looks up in the {@link ThingRegistry} for each request.
+ * It is not a {@code ThingHandlerService}: openHAB would bind such a service to the handler only if the interpreter
+ * component happened to be registered before the handler initialized, which is not guaranteed after a restart.
  *
  * @author Uli Jörgens - Initial contribution
  */
-@Component(service = { AnthropicHLIService.class, HumanLanguageInterpreter.class })
+@Component(service = HumanLanguageInterpreter.class)
 @NonNullByDefault
-public class AnthropicHLIService implements ThingHandlerService, HumanLanguageInterpreter {
+public class AnthropicHLIService implements HumanLanguageInterpreter {
     private static final String LABEL = "Anthropic Claude Human Language Interpreter";
     private static final String ERROR_KEY_MISSING_CONFIG = "hli.error.missing-configuration";
     private static final String ERROR_KEY_TECHNICAL_PROBLEM = "hli.error.technical-problem";
@@ -88,23 +94,25 @@ public class AnthropicHLIService implements ThingHandlerService, HumanLanguageIn
     private static final Gson GSON = new Gson();
     private final TranslationProvider i18nProvider;
     private final Bundle bundle;
-
-    private @Nullable AnthropicHandler handler;
+    private final ThingRegistry thingRegistry;
 
     @Activate
-    public AnthropicHLIService(final @Reference TranslationProvider i18nProvider, BundleContext context) {
+    public AnthropicHLIService(final @Reference TranslationProvider i18nProvider,
+            final @Reference ThingRegistry thingRegistry, BundleContext context) {
         this.i18nProvider = i18nProvider;
+        this.thingRegistry = thingRegistry;
         this.bundle = context.getBundle();
     }
 
-    @Override
-    public void setThingHandler(@Nullable ThingHandler handler) {
-        this.handler = handler instanceof AnthropicHandler anthropicHandler ? anthropicHandler : null;
-    }
-
-    @Override
-    public @Nullable ThingHandler getThingHandler() {
-        return handler;
+    /**
+     * @return the handler of an {@code account} Thing, preferring one that is online, or {@code null} if there is none
+     */
+    private @Nullable AnthropicHandler findHandler() {
+        return thingRegistry.getAll().stream().filter(thing -> THING_TYPE_ACCOUNT.equals(thing.getThingTypeUID()))
+                .sorted(Comparator.comparing((Thing thing) -> thing.getStatus() != ThingStatus.ONLINE)
+                        .thenComparing(thing -> thing.getUID().getAsString()))
+                .map(Thing::getHandler).filter(AnthropicHandler.class::isInstance).map(AnthropicHandler.class::cast)
+                .findFirst().orElse(null);
     }
 
     @Override
@@ -134,7 +142,7 @@ public class AnthropicHLIService implements ThingHandlerService, HumanLanguageIn
 
     @Override
     public String interpret(Locale locale, String text) throws InterpretationException {
-        AnthropicHandler anthropicHandler = handler;
+        AnthropicHandler anthropicHandler = findHandler();
         AnthropicApiClient apiClient = anthropicHandler != null ? anthropicHandler.getApiClient() : null;
         if (anthropicHandler == null || apiClient == null) {
             throw missingConfiguration(locale);
@@ -159,7 +167,7 @@ public class AnthropicHLIService implements ThingHandlerService, HumanLanguageIn
 
     @Override
     public String interpret(Locale locale, InterpreterContext interpreterContext) throws InterpretationException {
-        AnthropicHandler anthropicHandler = handler;
+        AnthropicHandler anthropicHandler = findHandler();
         AnthropicApiClient apiClient = anthropicHandler != null ? anthropicHandler.getApiClient() : null;
         AnthropicConfiguration config = anthropicHandler != null ? anthropicHandler.getAnthropicConfiguration() : null;
         if (anthropicHandler == null || apiClient == null || config == null) {

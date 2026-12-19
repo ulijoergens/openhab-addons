@@ -26,6 +26,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openhab.binding.anthropic.internal.AnthropicBindingConstants;
 import org.openhab.binding.anthropic.internal.AnthropicConfiguration;
 import org.openhab.binding.anthropic.internal.AnthropicHandler;
 import org.openhab.binding.anthropic.internal.api.AnthropicApiClient;
@@ -35,6 +36,10 @@ import org.openhab.binding.anthropic.internal.api.dto.AnthropicContentBlock;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicMessage;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicResponse;
 import org.openhab.core.i18n.TranslationProvider;
+import org.openhab.core.thing.Thing;
+import org.openhab.core.thing.ThingRegistry;
+import org.openhab.core.thing.ThingStatus;
+import org.openhab.core.thing.ThingUID;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
 import org.openhab.core.voice.text.conversation.Conversation;
@@ -86,8 +91,15 @@ public class AnthropicHLIServiceTest {
         BundleContext context = typedMock(BundleContext.class);
         when(context.getBundle()).thenReturn(typedMock(Bundle.class));
 
-        service = new AnthropicHLIService(i18n, context);
-        service.setThingHandler(handler);
+        Thing thing = typedMock(Thing.class);
+        when(thing.getThingTypeUID()).thenReturn(AnthropicBindingConstants.THING_TYPE_ACCOUNT);
+        when(thing.getUID()).thenReturn(new ThingUID(AnthropicBindingConstants.THING_TYPE_ACCOUNT, "test"));
+        when(thing.getStatus()).thenReturn(ThingStatus.ONLINE);
+        when(thing.getHandler()).thenReturn(handler);
+        ThingRegistry thingRegistry = typedMock(ThingRegistry.class);
+        when(thingRegistry.getAll()).thenReturn(List.of(thing));
+
+        service = new AnthropicHLIService(i18n, thingRegistry, context);
     }
 
     private LLMTool stateTool() {
@@ -220,5 +232,23 @@ public class AnthropicHLIServiceTest {
                 new InterpreterContext(conversation, List.of(), null, "You control a smart home."));
 
         verify(handler).reportRequestResult(null);
+    }
+
+    @Test
+    public void missingAccountThingIsReportedAsMissingConfiguration() throws Exception {
+        ThingRegistry emptyRegistry = typedMock(ThingRegistry.class);
+        when(emptyRegistry.getAll()).thenReturn(List.of());
+        TranslationProvider i18n = typedMock(TranslationProvider.class);
+        when(i18n.getText(any(), anyString(), anyString(), any())).thenAnswer(i -> i.getArgument(2));
+        BundleContext context = typedMock(BundleContext.class);
+        when(context.getBundle()).thenReturn(typedMock(Bundle.class));
+        AnthropicHLIService unconfigured = new AnthropicHLIService(i18n, emptyRegistry, context);
+        Conversation conversation = new Conversation("test");
+        conversation.addMessage(ConversationRole.USER, "Hello");
+
+        InterpretationException e = assertThrows(InterpretationException.class,
+                () -> unconfigured.interpret(Locale.ENGLISH,
+                        new InterpreterContext(conversation, List.of(), null, "You control a smart home.")));
+        assertEquals("Cannot interpret due to missing configuration.", e.getMessage());
     }
 }
