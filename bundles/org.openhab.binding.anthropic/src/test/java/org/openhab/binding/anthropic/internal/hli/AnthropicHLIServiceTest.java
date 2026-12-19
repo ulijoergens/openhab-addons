@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Test;
 import org.openhab.binding.anthropic.internal.AnthropicConfiguration;
 import org.openhab.binding.anthropic.internal.AnthropicHandler;
 import org.openhab.binding.anthropic.internal.api.AnthropicApiClient;
+import org.openhab.binding.anthropic.internal.api.AnthropicApiException;
 import org.openhab.binding.anthropic.internal.api.AnthropicLLMToolCall;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicContentBlock;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicMessage;
@@ -59,6 +60,7 @@ public class AnthropicHLIServiceTest {
 
     private @NonNullByDefault({}) AnthropicApiClient apiClient;
     private @NonNullByDefault({}) AnthropicHLIService service;
+    private @NonNullByDefault({}) AnthropicHandler handler;
     private final List<List<AnthropicMessage>> sentMessages = new ArrayList<>();
     private final List<Map<String, Object>> toolCalls = new ArrayList<>();
 
@@ -74,7 +76,7 @@ public class AnthropicHLIServiceTest {
     @BeforeEach
     public void setUp() {
         apiClient = typedMock(AnthropicApiClient.class);
-        AnthropicHandler handler = typedMock(AnthropicHandler.class);
+        handler = typedMock(AnthropicHandler.class);
         when(handler.getApiClient()).thenReturn(apiClient);
         when(handler.getAnthropicConfiguration()).thenReturn(new AnthropicConfiguration());
         when(handler.getSettings(any(), any(), any(), any())).thenReturn(SETTINGS);
@@ -188,5 +190,35 @@ public class AnthropicHLIServiceTest {
         assertThrows(InterpretationException.class, () -> service.interpret(Locale.ENGLISH,
                 new InterpreterContext(conversation, List.of(stateTool()), null, "You control a smart home.")));
         verify(apiClient, times(10)).sendMessages(anyList(), anyList(), anyString(), any());
+    }
+
+    @Test
+    public void apiErrorMessageIsShownToTheUserAndReportedOnTheThing() throws Exception {
+        AnthropicApiException error = new AnthropicApiException("Messages request failed with HTTP 400", 400,
+                "Your credit balance is too low to access the Anthropic API.");
+        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any())).thenThrow(error);
+        Conversation conversation = new Conversation("test");
+        conversation.addMessage(ConversationRole.USER, "Hello");
+
+        InterpretationException e = assertThrows(InterpretationException.class, () -> service.interpret(Locale.ENGLISH,
+                new InterpreterContext(conversation, List.of(), null, "You control a smart home.")));
+
+        assertEquals(
+                "Cannot interpret, the Anthropic API returned an error: Your credit balance is too low to access the Anthropic API.",
+                e.getMessage());
+        verify(handler).reportRequestResult(error);
+    }
+
+    @Test
+    public void successfulRequestIsReportedOnTheThing() throws Exception {
+        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any()))
+                .thenReturn(response("end_turn", "[{\"type\":\"text\",\"text\":\"Hi\"}]"));
+        Conversation conversation = new Conversation("test");
+        conversation.addMessage(ConversationRole.USER, "Hello");
+
+        service.interpret(Locale.ENGLISH,
+                new InterpreterContext(conversation, List.of(), null, "You control a smart home."));
+
+        verify(handler).reportRequestResult(null);
     }
 }

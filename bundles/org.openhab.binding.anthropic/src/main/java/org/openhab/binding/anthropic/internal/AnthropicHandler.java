@@ -118,10 +118,26 @@ public class AnthropicHandler extends BaseThingHandler {
             } else {
                 logger.debug("Response without text (stop reason {})", response.stopReason());
             }
-            updateStatus(ThingStatus.ONLINE);
+            reportRequestResult(null);
         } catch (AnthropicApiException e) {
             logger.debug("Request to Anthropic failed: {}", e.getMessage(), e);
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            reportRequestResult(e);
+        }
+    }
+
+    /**
+     * Updates the Thing status after a request to the API, so that errors that only show up when a message is sent
+     * (such as an exhausted credit balance) are visible on the Thing, and a later successful request restores it.
+     *
+     * @param error the error of the request, or {@code null} if it succeeded
+     */
+    public void reportRequestResult(@Nullable AnthropicApiException error) {
+        if (error == null) {
+            updateStatus(ThingStatus.ONLINE);
+        } else if (error.isAuthenticationError()) {
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, error.getMessage());
+        } else {
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, error.getMessage());
         }
     }
 
@@ -153,7 +169,7 @@ public class AnthropicHandler extends BaseThingHandler {
             } catch (AnthropicApiException e) {
                 logger.debug("Fetching models failed: {}", e.getMessage(), e);
                 if (client.equals(apiClient)) {
-                    updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+                    reportRequestResult(e);
                 }
             }
         }, 0, TimeUnit.SECONDS);

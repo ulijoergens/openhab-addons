@@ -139,6 +139,9 @@ public class AnthropicApiClientTest {
                 new AnthropicApiClient.Settings("claude-opus-5-5", 1, null, false, false, 30)));
 
         assertTrue(Objects.requireNonNull(e.getMessage()).contains("max_tokens: too large"));
+        assertEquals("max_tokens: too large", e.getApiMessage());
+        assertEquals(HttpStatus.BAD_REQUEST_400, e.getHttpStatus());
+        assertFalse(e.isAuthenticationError());
         verify(request, times(1)).send();
     }
 

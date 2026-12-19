@@ -162,8 +162,7 @@ public class AnthropicApiClient {
             logger.debug("Error response from {} (POST) on attempt {}: HTTP {}: {}", url, attempt, status,
                     responseBody);
             if (!RETRYABLE_STATUSES.contains(status) || attempt >= MAX_ATTEMPTS) {
-                throw new AnthropicApiException(
-                        "Messages request failed with HTTP " + status + ": " + errorMessage(responseBody));
+                throw errorResponse("Messages request failed", status, responseBody);
             }
             try {
                 Thread.sleep(1000L * attempt);
@@ -198,8 +197,7 @@ public class AnthropicApiClient {
             ContentResponse response = send(httpRequest);
             String responseBody = response.getContentAsString();
             if (response.getStatus() != HttpStatus.OK_200) {
-                throw new AnthropicApiException(
-                        "Fetching models failed with HTTP " + response.getStatus() + ": " + errorMessage(responseBody));
+                throw errorResponse("Fetching models failed", response.getStatus(), responseBody);
             }
             AnthropicModelsResponse modelsPage = parse(responseBody, AnthropicModelsResponse.class);
             List<AnthropicModel> data = modelsPage.data();
@@ -243,7 +241,13 @@ public class AnthropicApiClient {
         return result;
     }
 
-    private String errorMessage(String body) {
+    private AnthropicApiException errorResponse(String prefix, int status, String body) {
+        String apiMessage = apiErrorMessage(body);
+        String detail = apiMessage != null ? apiMessage : body.length() > 200 ? body.substring(0, 200) : body;
+        return new AnthropicApiException(prefix + " with HTTP " + status + ": " + detail, status, apiMessage);
+    }
+
+    private @Nullable String apiErrorMessage(String body) {
         try {
             JsonElement root = JsonParser.parseString(body);
             if (root.isJsonObject() && root.getAsJsonObject().get("error") instanceof JsonObject error) {
@@ -253,9 +257,9 @@ public class AnthropicApiClient {
                 }
             }
         } catch (JsonParseException e) {
-            // not a JSON error body; fall through
+            // not a JSON error body
         }
-        return body.length() > 200 ? body.substring(0, 200) : body;
+        return null;
     }
 
     private void logUsage(AnthropicResponse response) {

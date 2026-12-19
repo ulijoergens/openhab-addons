@@ -161,6 +161,11 @@ The model, effort, maximum tokens and maximum model turns can be configured in t
 The interpreter lets Claude use the tools openHAB provides, for example to find Items, read their state and send commands.
 When thinking is enabled, a summary of the model's reasoning is added to the conversation.
 Requests use prompt caching, which lowers the cost of repeated requests with the same system prompt and tools.
+openHAB adds all Items the user can access to the system prompt, so with many Items each request is large.
+On large installations, consider a smaller model such as `claude-sonnet-5-5` or `claude-haiku-5-5` to reduce cost.
+
+If the Anthropic API rejects a request, for example because the account's credit balance is too low, the interpreter answers with the API's error message.
+The Thing then goes `OFFLINE` with that message, and returns to `ONLINE` with the next successful request.
 
 For more information on human language interpreters, refer to the [Voice documentation](/docs/configuration/multimedia.html#human-language-interpreter).
 

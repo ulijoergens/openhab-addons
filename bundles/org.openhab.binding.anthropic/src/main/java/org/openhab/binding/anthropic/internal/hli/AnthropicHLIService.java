@@ -73,9 +73,11 @@ public class AnthropicHLIService implements ThingHandlerService, HumanLanguageIn
     private static final String ERROR_KEY_MISSING_CONFIG = "hli.error.missing-configuration";
     private static final String ERROR_KEY_TECHNICAL_PROBLEM = "hli.error.technical-problem";
     private static final String ERROR_KEY_REFUSAL = "hli.error.refusal";
+    private static final String ERROR_KEY_API = "hli.error.api";
     private static final String DEFAULT_ERROR_MISSING_CONFIG = "Cannot interpret due to missing configuration.";
     private static final String DEFAULT_ERROR_TECHNICAL_PROBLEM = "Cannot interpret due to a technical problem.";
     private static final String DEFAULT_ERROR_REFUSAL = "Sorry, I can't help with that request.";
+    private static final String DEFAULT_ERROR_API = "Cannot interpret, the Anthropic API returned an error: {0}";
     private static final String TOOL_GUIDANCE = """
             You have tools available to interact with the smart home. Use them when appropriate.
             If the request cannot be fulfilled by any tool, or it is a general question, answer directly.
@@ -140,6 +142,7 @@ public class AnthropicHLIService implements ThingHandlerService, HumanLanguageIn
         try {
             AnthropicResponse response = apiClient.sendPrompt(text, DEFAULT_SYSTEM_MESSAGE,
                     anthropicHandler.getSettings(null, null, null, null));
+            anthropicHandler.reportRequestResult(null);
             String answer = response.getText();
             if (AnthropicResponse.STOP_REFUSAL.equals(response.stopReason()) && (answer == null || answer.isBlank())) {
                 return message(ERROR_KEY_REFUSAL, DEFAULT_ERROR_REFUSAL, locale);
@@ -148,8 +151,7 @@ public class AnthropicHLIService implements ThingHandlerService, HumanLanguageIn
                 return answer;
             }
         } catch (AnthropicApiException e) {
-            logger.warn("Request to Anthropic failed: {}", e.getMessage());
-            throw technicalProblem(locale, e);
+            throw requestFailed(anthropicHandler, locale, e);
         }
         logger.warn("Cannot interpret: response contained no text");
         throw technicalProblem(locale, null);
@@ -196,9 +198,9 @@ public class AnthropicHLIService implements ThingHandlerService, HumanLanguageIn
             AnthropicResponse response;
             try {
                 response = apiClient.sendMessages(messages, anthropicTools, systemMessage, settings);
+                anthropicHandler.reportRequestResult(null);
             } catch (AnthropicApiException e) {
-                logger.warn("Request to Anthropic failed: {}", e.getMessage());
-                throw technicalProblem(locale, e);
+                throw requestFailed(anthropicHandler, locale, e);
             }
             List<JsonObject> content = response.contentOrEmpty();
             String stopReason = response.stopReason();
@@ -314,6 +316,25 @@ public class AnthropicHLIService implements ThingHandlerService, HumanLanguageIn
 
     private InterpretationException missingConfiguration(Locale locale) {
         return new InterpretationException(message(ERROR_KEY_MISSING_CONFIG, DEFAULT_ERROR_MISSING_CONFIG, locale));
+    }
+
+    /**
+     * Reports a failed request on the Thing and turns it into an answer for the user: the API's own error message
+     * (for example an exhausted credit balance) tells the user what to fix, unlike a generic technical problem.
+     */
+    private InterpretationException requestFailed(AnthropicHandler anthropicHandler, Locale locale,
+            AnthropicApiException e) {
+        logger.debug("Request to Anthropic failed: {}", e.getMessage());
+        anthropicHandler.reportRequestResult(e);
+        String apiMessage = e.getApiMessage();
+        if (apiMessage == null) {
+            return technicalProblem(locale, e);
+        }
+        String text = i18nProvider.getText(bundle, ERROR_KEY_API, DEFAULT_ERROR_API, locale, apiMessage);
+        InterpretationException exception = new InterpretationException(
+                text != null ? text : DEFAULT_ERROR_API.replace("{0}", apiMessage));
+        exception.initCause(e);
+        return exception;
     }
 
     private InterpretationException technicalProblem(Locale locale, @Nullable Throwable cause) {

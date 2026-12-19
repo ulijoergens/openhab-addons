@@ -24,11 +24,50 @@ import org.eclipse.jdt.annotation.Nullable;
 public class AnthropicApiException extends Exception {
     private static final long serialVersionUID = 1L;
 
+    private final int httpStatus;
+    private final @Nullable String apiMessage;
+
     public AnthropicApiException(String message) {
-        super(message);
+        this(message, 0, null);
     }
 
     public AnthropicApiException(String message, @Nullable Throwable cause) {
         super(message, cause);
+        this.httpStatus = 0;
+        this.apiMessage = null;
+    }
+
+    /**
+     * Creates an exception for an error response of the API.
+     *
+     * @param message the exception message
+     * @param httpStatus the HTTP status of the response
+     * @param apiMessage the error message from the API's error object, if the response contained one
+     */
+    public AnthropicApiException(String message, int httpStatus, @Nullable String apiMessage) {
+        super(message);
+        this.httpStatus = httpStatus;
+        this.apiMessage = apiMessage;
+    }
+
+    /**
+     * @return the HTTP status of the error response, or 0 if no response was received
+     */
+    public int getHttpStatus() {
+        return httpStatus;
+    }
+
+    /**
+     * @return the error message from the API's error object, or {@code null} if there is none
+     */
+    public @Nullable String getApiMessage() {
+        return apiMessage;
+    }
+
+    /**
+     * @return whether the API rejected the credentials or their permissions
+     */
+    public boolean isAuthenticationError() {
+        return httpStatus == 401 || httpStatus == 403;
     }
 }
