@@ -1,0 +1,184 @@
+# Anthropic Binding
+
+The openHAB Anthropic Binding allows openHAB to communicate with the Claude family of large language models (LLM) from Anthropic.
+
+This binding provides the following features:
+
+- Control openHAB with natural language commands: turn on the lights, control the TV or check the status of the garage door.
+- Multi-language support: issue commands and ask questions in almost any language.
+- Chat with an LLM: ask questions and receive informational responses.
+
+## Supported Things
+
+The binding supports a single Thing type `account`, which corresponds to the Anthropic account that is used for the integration.
+
+## Discovery
+
+Discovery is not supported.
+Things must be added manually.
+
+## Thing Configuration
+
+The `account` Thing requires an API key, which can be created in the [Claude Console](https://platform.claude.com/settings/keys).
+
+| Name            | Type    | Description                                                                                                                                   | Default         | Required | Advanced |
+|-----------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------|-----------------|----------|----------|
+| apiKey          | text    | The API key to authenticate against the Anthropic API.                                                                                        | N/A             | yes      | no       |
+| model           | text    | The model to use ([Models](https://platform.claude.com/docs/en/about-claude/models/overview), [Pricing](https://claude.com/pricing#api)).     | claude-opus-5-5 | no       | no       |
+| effort          | text    | How much effort the model spends on thinking and on its answer (`low`, `medium`, `high`, `xhigh`, `max`). Empty uses the model's default.     | low             | no       | no       |
+| maxTokens       | integer | The maximum number of tokens to generate in a response, including thinking.                                                                   | 16000           | no       | yes      |
+| maxModelTurns   | integer | The maximum number of interaction turns with the model allowed in a single request to prevent infinite loops and excess resource usage.       | 10              | no       | yes      |
+| thinking        | boolean | Requests adaptive thinking with a summary of the model's reasoning. Disable it for older models without adaptive thinking, such as Haiku 4.5. | true            | no       | yes      |
+| refusalFallback | boolean | When the model declines a request for safety reasons, lets the API retry it on a fallback model. Only used with models that support it.       | true            | no       | yes      |
+| requestTimeout  | integer | Timeout in seconds for API requests.                                                                                                          | 60              | no       | yes      |
+
+The model can be selected from the list of models available to the API key, or entered manually.
+For a voice assistant, a faster and cheaper model such as `claude-haiku-5-5` is a good choice; larger models handle complex requests better.
+Lower effort makes answers faster and cheaper, which suits most smart home commands.
+
+## Channels
+
+The `account` Thing comes with a single `chat` channel of type `chat` by default.
+Additional channels can be added to the Thing, allowing different models and parameters for each channel.
+
+Channels of type `chat` take the following configuration parameters:
+
+| Name          | Type    | Description                                                                   | Required | Advanced |
+|---------------|---------|-------------------------------------------------------------------------------|----------|----------|
+| model         | text    | The model to use for the responses, overriding the Thing configuration.       | no       | no       |
+| systemMessage | text    | The system message helps set the behavior of the assistant.                   | no       | no       |
+| effort        | text    | The effort level, overriding the Thing configuration.                         | no       | yes      |
+| maxTokens     | integer | The maximum number of tokens to generate, overriding the Thing configuration. | no       | yes      |
+
+The channel configuration defaults to the [Thing configuration](#thing-configuration), except for `systemMessage`, which defaults to _You are a helpful assistant._
+
+## Thing Actions
+
+The binding provides actions to interact with the Anthropic API directly from rules.
+The first parameter when retrieving actions must always be `anthropic` and the second must be the full Thing UID of the Anthropic account.
+
+You can retrieve the actions as follows:
+
+:::: tabs
+
+::: tab DSL
+
+```java
+val anthropicActions = getActions("anthropic", "anthropic:account:myaccount")
+```
+
+:::
+
+::: tab JS
+
+```javascript
+var anthropicActions = actions.thingActions("anthropic", "anthropic:account:myaccount");
+```
+
+:::
+
+::::
+
+### Available Actions
+
+The `account` Thing provides the following actions:
+
+| Action Signature                                                                                                           | Return Type | Description                                                                                                                                                 |
+|----------------------------------------------------------------------------------------------------------------------------|-------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `sendMessage(String prompt)`                                                                                               | `String`    | Sends a prompt using the Thing's configured model and parameters, and returns the response text, or `null` if the request failed.                           |
+| `sendMessage(String prompt, String model)`                                                                                 | `String`    | Sends a prompt using the specified model, and returns the response text, or `null` if the request failed.                                                   |
+| `sendMessage(String prompt, String model, String systemMessage, String effort, Integer maxTokens, Integer requestTimeout)` | `String`    | Sends a prompt with detailed settings (null values fall back to the [Thing configuration](#thing-configuration)), and returns the response text, or `null`. |
+
+### Examples
+
+:::: tabs
+
+::: tab DSL
+
+```java
+val anthropicActions = getActions("anthropic", "anthropic:account:myaccount")
+
+// 1. Simple sendMessage
+val response1 = anthropicActions.sendMessage("What is the capital of France?")
+logInfo("Anthropic", "Response 1: " + response1)
+
+// 2. sendMessage with model override
+val response2 = anthropicActions.sendMessage("Write a poem about openHAB.", "claude-haiku-5-5")
+logInfo("Anthropic", "Response 2: " + response2)
+
+// 3. sendMessage with custom parameters (use null for default values)
+val response3 = anthropicActions.sendMessage(
+    "How does electricity work?",
+    "claude-sonnet-5-5",
+    "Explain it to a 5-year-old.", // system message
+    "medium", // effort
+    2000,     // maxTokens
+    120       // requestTimeout
+)
+logInfo("Anthropic", "Response 3: " + response3)
+```
+
+:::
+
+::: tab JS
+
+```javascript
+const anthropicActions = actions.thingActions("anthropic", "anthropic:account:myaccount");
+
+// 1. Simple sendMessage
+const response1 = anthropicActions.sendMessage("What is the capital of France?");
+console.info("Anthropic Response 1: " + response1);
+
+// 2. sendMessage with model override
+const response2 = anthropicActions.sendMessage("Write a poem about openHAB.", "claude-haiku-5-5");
+console.info("Anthropic Response 2: " + response2);
+
+// 3. sendMessage with custom parameters (use null for default values)
+const response3 = anthropicActions.sendMessage(
+    "How does electricity work?",
+    "claude-sonnet-5-5",
+    "Explain it to a 5-year-old.", // system message
+    "medium", // effort
+    2000,     // maxTokens
+    120       // requestTimeout
+);
+console.info("Anthropic Response 3: " + response3);
+```
+
+:::
+
+::::
+
+## Human Language Interpreter
+
+The `account` Thing automatically registers a human language interpreter implementation.
+
+To configure the Anthropic HLI as default, go to _Settings_ → _Voice_ and select _Anthropic Claude Human Language Interpreter_ as default.
+
+In that place, you can also configure the system prompt used to instruct the LLM on how to process the user's input.
+The model, effort, maximum tokens and maximum model turns can be configured in the Thing configuration.
+
+The interpreter lets Claude use the tools openHAB provides, for example to find Items, read their state and send commands.
+When thinking is enabled, a summary of the model's reasoning is added to the conversation.
+Requests use prompt caching, which lowers the cost of repeated requests with the same system prompt and tools.
+
+For more information on human language interpreters, refer to the [Voice documentation](/docs/configuration/multimedia.html#human-language-interpreter).
+
+## Full Example
+
+### Thing Configuration
+
+```java
+Thing anthropic:account:myaccount [apiKey="sk-ant-xxx", model="claude-haiku-5-5", effort="low", maxTokens=16000, maxModelTurns=10, requestTimeout=60] {
+  Channels:
+    Type chat : chat "Chat" [model="claude-haiku-5-5", systemMessage="You are a helpful assistant."]
+}
+```
+
+Additional channels of type `chat` can be added to the Thing.
+
+### Item Configuration
+
+```java
+String ClaudeChat "Claude Chat" { channel="anthropic:account:myaccount:chat" }
+```

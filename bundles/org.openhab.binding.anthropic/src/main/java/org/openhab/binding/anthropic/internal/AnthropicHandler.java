@@ -1,0 +1,181 @@
+/*
+ * Copyright (c) 2010-2026 Contributors to the openHAB project
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.openhab.binding.anthropic.internal;
+
+import static org.openhab.binding.anthropic.internal.AnthropicBindingConstants.*;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+
+import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
+import org.eclipse.jetty.client.HttpClient;
+import org.openhab.binding.anthropic.internal.action.AnthropicActions;
+import org.openhab.binding.anthropic.internal.api.AnthropicApiClient;
+import org.openhab.binding.anthropic.internal.api.AnthropicApiException;
+import org.openhab.binding.anthropic.internal.api.dto.AnthropicModel;
+import org.openhab.binding.anthropic.internal.api.dto.AnthropicResponse;
+import org.openhab.binding.anthropic.internal.hli.AnthropicHLIService;
+import org.openhab.core.io.net.http.HttpClientFactory;
+import org.openhab.core.library.types.StringType;
+import org.openhab.core.thing.Channel;
+import org.openhab.core.thing.ChannelUID;
+import org.openhab.core.thing.Thing;
+import org.openhab.core.thing.ThingStatus;
+import org.openhab.core.thing.ThingStatusDetail;
+import org.openhab.core.thing.binding.BaseThingHandler;
+import org.openhab.core.thing.binding.ThingHandlerService;
+import org.openhab.core.types.Command;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * The {@link AnthropicHandler} manages the Anthropic account Thing and handles commands sent to its chat channels.
+ *
+ * @author Uli Jörgens - Initial contribution
+ */
+@NonNullByDefault
+public class AnthropicHandler extends BaseThingHandler {
+    private final Logger logger = LoggerFactory.getLogger(AnthropicHandler.class);
+
+    private final HttpClient httpClient;
+    private volatile @Nullable AnthropicConfiguration config;
+    private volatile @Nullable AnthropicApiClient apiClient;
+    private volatile List<AnthropicModel> models = List.of();
+    private @Nullable ScheduledFuture<?> initFuture;
+
+    public AnthropicHandler(Thing thing, HttpClientFactory httpClientFactory) {
+        super(thing);
+        this.httpClient = httpClientFactory.getCommonHttpClient();
+    }
+
+    public @Nullable AnthropicConfiguration getAnthropicConfiguration() {
+        return config;
+    }
+
+    public @Nullable AnthropicApiClient getApiClient() {
+        return apiClient;
+    }
+
+    public List<AnthropicModel> getModels() {
+        return models;
+    }
+
+    /**
+     * Builds the request settings from the Thing configuration, overridden by any non-null argument.
+     */
+    public AnthropicApiClient.Settings getSettings(@Nullable String model, @Nullable String effort,
+            @Nullable Integer maxTokens, @Nullable Integer requestTimeout) {
+        AnthropicConfiguration c = config;
+        if (c == null) {
+            c = new AnthropicConfiguration();
+        }
+        String resolvedModel = model != null && !model.isBlank() ? model
+                : (c.model.isBlank() ? DEFAULT_MODEL : c.model);
+        String resolvedEffort = effort != null && !effort.isBlank() ? effort : c.effort;
+        int resolvedMaxTokens = maxTokens != null && maxTokens > 0 ? maxTokens : c.maxTokens;
+        int resolvedTimeout = requestTimeout != null && requestTimeout > 0 ? requestTimeout : c.requestTimeout;
+        return new AnthropicApiClient.Settings(resolvedModel, resolvedMaxTokens, resolvedEffort, c.thinking,
+                c.refusalFallback, resolvedTimeout);
+    }
+
+    @Override
+    public void handleCommand(ChannelUID channelUID, Command command) {
+        Channel channel = getThing().getChannel(channelUID);
+        if (channel == null || !CHANNEL_TYPE_UID_CHAT.equals(channel.getChannelTypeUID())
+                || !(command instanceof StringType prompt)) {
+            return;
+        }
+        AnthropicApiClient client = apiClient;
+        if (client == null) {
+            return;
+        }
+        AnthropicChannelConfiguration channelConfig = channel.getConfiguration()
+                .as(AnthropicChannelConfiguration.class);
+        String systemMessage = channelConfig.systemMessage;
+        if (systemMessage == null || systemMessage.isBlank()) {
+            systemMessage = DEFAULT_SYSTEM_MESSAGE;
+        }
+        AnthropicApiClient.Settings settings = getSettings(channelConfig.model, channelConfig.effort,
+                channelConfig.maxTokens, null);
+        try {
+            AnthropicResponse response = client.sendPrompt(prompt.toFullString(), systemMessage, settings);
+            String text = response.getText();
+            if (text != null) {
+                updateState(channelUID, new StringType(text));
+            } else {
+                logger.debug("Response without text (stop reason {})", response.stopReason());
+            }
+            updateStatus(ThingStatus.ONLINE);
+        } catch (AnthropicApiException e) {
+            logger.debug("Request to Anthropic failed: {}", e.getMessage(), e);
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+        }
+    }
+
+    @Override
+    public void initialize() {
+        cancelInit();
+        AnthropicConfiguration c = getConfigAs(AnthropicConfiguration.class);
+        config = c;
+        if (c.apiKey.isBlank()) {
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/offline.configuration-error");
+            return;
+        }
+        if (c.requestTimeout <= 0) {
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/offline.request-timeout-error");
+            return;
+        }
+        AnthropicApiClient client = new AnthropicApiClient(httpClient, c.apiKey);
+        apiClient = client;
+        updateStatus(ThingStatus.UNKNOWN);
+
+        initFuture = scheduler.schedule(() -> {
+            try {
+                List<AnthropicModel> fetched = List.copyOf(client.fetchModels(c.requestTimeout));
+                // the Thing may have been re-initialized or disposed while the request was running
+                if (client.equals(apiClient)) {
+                    models = fetched;
+                    updateStatus(ThingStatus.ONLINE);
+                }
+            } catch (AnthropicApiException e) {
+                logger.debug("Fetching models failed: {}", e.getMessage(), e);
+                if (client.equals(apiClient)) {
+                    updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+                }
+            }
+        }, 0, TimeUnit.SECONDS);
+    }
+
+    @Override
+    public void dispose() {
+        cancelInit();
+        apiClient = null;
+        super.dispose();
+    }
+
+    private void cancelInit() {
+        ScheduledFuture<?> future = initFuture;
+        if (future != null) {
+            future.cancel(true);
+            initFuture = null;
+        }
+    }
+
+    @Override
+    public Collection<Class<? extends ThingHandlerService>> getServices() {
+        return List.of(AnthropicModelOptionProvider.class, AnthropicActions.class, AnthropicHLIService.class);
+    }
+}
