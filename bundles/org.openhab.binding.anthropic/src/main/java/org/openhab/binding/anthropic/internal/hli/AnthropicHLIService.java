@@ -99,7 +99,9 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
 
     @Override
     public String getId() {
-        return BINDING_ID + ":" + handler.getThing().getUID().getId();
+        // The REST API only accepts interpreter IDs made of letters, digits and underscores
+        // (/voice/interpreters/{ids: [a-zA-Z_0-9,]+}), so the Thing ID is joined with "_" and its "-" are replaced.
+        return BINDING_ID + "_" + handler.getThing().getUID().getId().replace('-', '_');
     }
 
     @Override

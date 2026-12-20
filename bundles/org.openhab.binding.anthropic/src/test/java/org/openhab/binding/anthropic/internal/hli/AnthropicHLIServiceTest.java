@@ -244,8 +244,19 @@ public class AnthropicHLIServiceTest {
 
     @Test
     public void interpreterIsNamedAfterTheAccountThing() {
-        assertEquals("anthropic:test", service.getId());
+        assertEquals("anthropic_test", service.getId());
         assertEquals("Anthropic Claude (Claude)", service.getLabel(Locale.ENGLISH));
+    }
+
+    @Test
+    public void interpreterIdIsAcceptedByTheRestApi() {
+        Thing thing = typedMock(Thing.class);
+        when(thing.getUID()).thenReturn(new ThingUID(AnthropicBindingConstants.THING_TYPE_ACCOUNT, "my-account"));
+        when(handler.getThing()).thenReturn(thing);
+
+        // the pattern of the REST API's /voice/interpreters/{ids} path
+        assertTrue(service.getId().matches("[a-zA-Z_0-9,]+"), service.getId());
+        assertEquals("anthropic_my_account", service.getId());
     }
 
     @Test

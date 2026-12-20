@@ -152,7 +152,7 @@ console.info("Anthropic Response 3: " + response3);
 
 ## Human Language Interpreter
 
-Each `account` Thing registers its own human language interpreter, named _Anthropic Claude (Thing label)_ with the ID `anthropic:<thingId>`.
+Each `account` Thing registers its own human language interpreter, named _Anthropic Claude (Thing label)_ with the ID `anthropic_<thingId>` (with any `-` in the Thing ID replaced by `_`).
 
 To configure it as default, go to _Settings_ → _Voice_ and select it as the default human language interpreter.
 
