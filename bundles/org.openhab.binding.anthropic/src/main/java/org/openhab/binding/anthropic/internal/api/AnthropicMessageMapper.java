@@ -19,6 +19,7 @@ import static org.openhab.binding.anthropic.internal.api.dto.AnthropicMessage.RO
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -62,12 +63,16 @@ public final class AnthropicMessageMapper {
     }
 
     /**
-     * Converts the openHAB LLM tools to Messages API tool definitions.
+     * Converts the openHAB LLM tools to Messages API tool definitions, sorted by UID.
+     * <p>
+     * Tools are the first part of the cached prompt prefix. The tool registry does not guarantee an order, so the
+     * tools are sorted to keep the prefix identical between requests.
      */
     public static List<AnthropicTool> toTools(Collection<LLMTool> tools) {
         List<AnthropicTool> result = new ArrayList<>();
         Set<String> names = new HashSet<>();
-        for (LLMTool tool : tools) {
+        List<LLMTool> sortedTools = tools.stream().sorted(Comparator.comparing(LLMTool::getUID)).toList();
+        for (LLMTool tool : sortedTools) {
             String name = toolName(tool.getUID());
             if (!names.add(name)) {
                 // two UIDs mapping to the same name could not be told apart in the model's tool calls

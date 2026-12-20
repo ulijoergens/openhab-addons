@@ -35,9 +35,12 @@ import org.eclipse.jetty.io.Content;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.openhab.binding.anthropic.internal.api.dto.AnthropicContentBlock;
+import org.openhab.binding.anthropic.internal.api.dto.AnthropicMessage;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicModel;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicResponse;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -119,6 +122,27 @@ public class AnthropicApiClientTest {
         assertFalse(body.has("output_config"));
         assertFalse(body.has("fallbacks"), "fallbacks must only be sent to models that support them");
         assertNull(captureHeaders().get("anthropic-beta"));
+    }
+
+    @Test
+    public void uncachedSystemSuffixIsSentAsSecondSystemBlock() throws Exception {
+        apiClient.sendMessages(
+                List.of(AnthropicMessage.of(AnthropicMessage.ROLE_USER, List.of(AnthropicContentBlock.text("Hi")))),
+                List.of(), "You control a smart home.", "Your location (item name): Kitchen",
+                new AnthropicApiClient.Settings("claude-opus-5-5", 1000, "low", true, true, 30));
+
+        JsonObject body = captureRequestBody();
+        JsonArray system = body.getAsJsonArray("system");
+        assertEquals(2, system.size());
+        JsonObject cached = system.get(0).getAsJsonObject();
+        assertEquals("text", cached.get("type").getAsString());
+        assertEquals("You control a smart home.", cached.get("text").getAsString());
+        assertEquals("ephemeral", cached.getAsJsonObject("cache_control").get("type").getAsString());
+        JsonObject location = system.get(1).getAsJsonObject();
+        assertEquals("Your location (item name): Kitchen", location.get("text").getAsString());
+        assertFalse(location.has("cache_control"));
+        // the automatic breakpoint still caches the growing conversation
+        assertEquals("ephemeral", body.getAsJsonObject("cache_control").get("type").getAsString());
     }
 
     @Test

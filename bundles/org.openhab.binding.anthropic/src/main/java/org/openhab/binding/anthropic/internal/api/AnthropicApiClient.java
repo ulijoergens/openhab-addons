@@ -59,6 +59,7 @@ public class AnthropicApiClient {
     private static final String HEADER_VERSION = "anthropic-version";
     private static final String HEADER_BETA = "anthropic-beta";
     private static final String API_VERSION = "2023-06-01";
+    private static final String CACHE_EPHEMERAL = "ephemeral";
     private static final String BETA_SERVER_SIDE_FALLBACK = "server-side-fallback-2026-07-01";
     private static final int MAX_ATTEMPTS = 3;
     private static final int MODELS_PAGE_SIZE = 100;
@@ -125,14 +126,34 @@ public class AnthropicApiClient {
      */
     public AnthropicResponse sendMessages(List<AnthropicMessage> messages, List<AnthropicTool> tools,
             @Nullable String systemMessage, Settings settings) throws AnthropicApiException {
+        return sendMessages(messages, tools, systemMessage, null, settings);
+    }
+
+    /**
+     * Sends a conversation with tools to the Messages API, with a part of the system prompt that differs between
+     * callers.
+     * <p>
+     * The {@code uncachedSystemSuffix} (e.g. the location of a voice satellite) is sent as a separate system block
+     * after a cache breakpoint, so that callers with different suffixes share the cached tools and system prompt.
+     *
+     * @param messages the conversation, ending with a user message
+     * @param tools the tools the model may call
+     * @param systemMessage the system prompt, or null
+     * @param uncachedSystemSuffix text to add to the system prompt behind the cache breakpoint, or null
+     * @param settings the request settings
+     * @return the response
+     * @throws AnthropicApiException if the request fails
+     */
+    public AnthropicResponse sendMessages(List<AnthropicMessage> messages, List<AnthropicTool> tools,
+            @Nullable String systemMessage, @Nullable String uncachedSystemSuffix, Settings settings)
+            throws AnthropicApiException {
         String effort = settings.effort();
         boolean fallback = settings.refusalFallback() && supportsRefusalFallback(settings.model());
         AnthropicRequest request = new AnthropicRequest(settings.model(), settings.maxTokens(),
-                systemMessage != null && !systemMessage.isBlank() ? systemMessage : null, messages,
-                tools.isEmpty() ? null : tools,
+                system(systemMessage, uncachedSystemSuffix), messages, tools.isEmpty() ? null : tools,
                 settings.thinking() ? new AnthropicRequest.Thinking("adaptive", "summarized") : null,
                 effort != null && !effort.isBlank() ? new AnthropicRequest.OutputConfig(effort) : null,
-                new AnthropicRequest.CacheControl("ephemeral"), fallback ? "default" : null);
+                new AnthropicRequest.CacheControl(CACHE_EPHEMERAL), fallback ? "default" : null);
 
         String body = gson.toJson(request);
         String url = API_BASE_URL + "/messages";
@@ -210,6 +231,18 @@ public class AnthropicApiClient {
             }
         }
         return models;
+    }
+
+    private static @Nullable Object system(@Nullable String systemMessage, @Nullable String uncachedSystemSuffix) {
+        if (uncachedSystemSuffix == null || uncachedSystemSuffix.isBlank()) {
+            return systemMessage != null && !systemMessage.isBlank() ? systemMessage : null;
+        }
+        if (systemMessage == null || systemMessage.isBlank()) {
+            return uncachedSystemSuffix;
+        }
+        return List.of(
+                AnthropicRequest.SystemBlock.text(systemMessage, new AnthropicRequest.CacheControl(CACHE_EPHEMERAL)),
+                AnthropicRequest.SystemBlock.text(uncachedSystemSuffix, null));
     }
 
     static boolean supportsRefusalFallback(String model) {

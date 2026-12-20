@@ -202,4 +202,47 @@ public class AnthropicMessageMapperTest {
         assertEquals("string", command.get("type"));
         assertEquals(List.of("ON", "OFF"), command.get("enum"));
     }
+
+    @Test
+    public void toolsAreSortedByUid() {
+        List<AnthropicTool> tools = AnthropicMessageMapper
+                .toTools(List.of(namedTool("Send Command"), namedTool("Find Items"), namedTool("Item State")));
+
+        assertEquals(List.of("Find_Items", "Item_State", "Send_Command"),
+                tools.stream().map(AnthropicTool::name).toList());
+    }
+
+    private static LLMTool namedTool(String uid) {
+        return new LLMTool() {
+            @Override
+            public String getUID() {
+                return uid;
+            }
+
+            @Override
+            public String getLabel(@Nullable Locale locale) {
+                return uid;
+            }
+
+            @Override
+            public String getShortDescription(@Nullable Locale locale) {
+                return uid;
+            }
+
+            @Override
+            public String getDescription(@Nullable Locale locale) {
+                return uid;
+            }
+
+            @Override
+            public List<LLMToolParam> getParamDescriptions(@Nullable Locale locale) {
+                return List.of();
+            }
+
+            @Override
+            public String call(Map<String, Object> params, @Nullable Locale locale) {
+                return "";
+            }
+        };
+    }
 }
