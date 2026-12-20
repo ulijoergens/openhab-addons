@@ -19,6 +19,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -93,7 +94,10 @@ public class AnthropicApiClientTest {
         JsonObject body = captureRequestBody();
         assertEquals("claude-opus-5-5", body.get("model").getAsString());
         assertEquals(1000, body.get("max_tokens").getAsInt());
-        assertEquals("Be brief.", body.get("system").getAsString());
+        JsonObject system = body.getAsJsonArray("system").get(0).getAsJsonObject();
+        assertEquals("Be brief.", system.get("text").getAsString());
+        // the explicit breakpoint lets new conversations reuse the cached tools and system prompt
+        assertEquals("ephemeral", system.getAsJsonObject("cache_control").get("type").getAsString());
         assertEquals("adaptive", body.getAsJsonObject("thinking").get("type").getAsString());
         assertEquals("summarized", body.getAsJsonObject("thinking").get("display").getAsString());
         assertEquals("low", body.getAsJsonObject("output_config").get("effort").getAsString());
@@ -114,14 +118,56 @@ public class AnthropicApiClientTest {
 
     @Test
     public void optionalSettingsAreOmitted() throws Exception {
-        apiClient.sendPrompt("Hi", null, new AnthropicApiClient.Settings("claude-haiku-4-5", 500, "", false, true, 30));
+        apiClient.sendPrompt("Hi", null,
+                new AnthropicApiClient.Settings("claude-haiku-4-5", 500, "", false, false, 30));
 
         JsonObject body = captureRequestBody();
         assertFalse(body.has("system"));
         assertFalse(body.has("thinking"));
         assertFalse(body.has("output_config"));
-        assertFalse(body.has("fallbacks"), "fallbacks must only be sent to models that support them");
+        assertFalse(body.has("fallbacks"));
         assertNull(captureHeaders().get("anthropic-beta"));
+    }
+
+    @Test
+    public void unknownModelRejectingTheRefusalFallbackIsRetriedAndRemembered() throws Exception {
+        when(response.getStatus()).thenReturn(HttpStatus.BAD_REQUEST_400, HttpStatus.OK_200);
+        when(response.getContentAsString()).thenReturn("""
+                {"type":"error","error":{"type":"invalid_request_error","message":"fallbacks: not supported"}}""",
+                RESPONSE_JSON);
+        AnthropicApiClient.Settings settings = new AnthropicApiClient.Settings("claude-haiku-4-5", 500, null, false,
+                true, 30);
+
+        assertEquals("Lamp1 is on.", apiClient.sendPrompt("Hi", null, settings).getText());
+        when(response.getStatus()).thenReturn(HttpStatus.OK_200);
+        when(response.getContentAsString()).thenReturn(RESPONSE_JSON);
+        apiClient.sendPrompt("Hi again", null, settings);
+
+        List<JsonObject> bodies = captureRequestBodies();
+        assertEquals(3, bodies.size());
+        assertEquals("default", bodies.get(0).get("fallbacks").getAsString());
+        assertFalse(bodies.get(1).has("fallbacks"));
+        assertFalse(bodies.get(2).has("fallbacks"), "the model is remembered as not accepting the fallback");
+    }
+
+    @Test
+    public void knownModelRejectionIsNotRetriedWithoutTheFallback() throws Exception {
+        when(response.getStatus()).thenReturn(HttpStatus.BAD_REQUEST_400);
+        when(response.getContentAsString()).thenReturn("""
+                {"type":"error","error":{"type":"invalid_request_error","message":"bad request"}}""");
+
+        assertThrows(AnthropicApiException.class, () -> apiClient.sendPrompt("Hi", null,
+                new AnthropicApiClient.Settings("claude-opus-5-5", 500, null, false, true, 30)));
+        verify(request, times(1)).send();
+    }
+
+    @Test
+    public void settingsTimeoutIsOnlyLowered() {
+        AnthropicApiClient.Settings settings = new AnthropicApiClient.Settings("claude-opus-5-5", 500, null, false,
+                true, 30);
+
+        assertEquals(10, settings.withMaxTimeout(10).timeoutSeconds());
+        assertSame(settings, settings.withMaxTimeout(60));
     }
 
     @Test
@@ -193,6 +239,17 @@ public class AnthropicApiClientTest {
         assertEquals(List.of("claude-opus-5-5", "claude-haiku-5-5"), models.stream().map(AnthropicModel::id).toList());
         assertEquals("Claude Opus 5.5", models.getFirst().displayName());
         verify(httpClient).newRequest("https://api.anthropic.com/v1/models?limit=100&after_id=claude-opus-5-5");
+    }
+
+    private List<JsonObject> captureRequestBodies() throws Exception {
+        ArgumentCaptor<Request.Content> captor = ArgumentCaptor.forClass(Request.Content.class);
+        verify(request, atLeastOnce()).body(captor.capture());
+        List<JsonObject> bodies = new ArrayList<>();
+        for (Request.Content content : captor.getAllValues()) {
+            bodies.add(
+                    JsonParser.parseString(Content.Source.asString(content, StandardCharsets.UTF_8)).getAsJsonObject());
+        }
+        return bodies;
     }
 
     private JsonObject captureRequestBody() throws Exception {

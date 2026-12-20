@@ -16,12 +16,12 @@ import static org.openhab.binding.anthropic.internal.AnthropicBindingConstants.*
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -37,9 +37,6 @@ import org.openhab.binding.anthropic.internal.api.dto.AnthropicMessage;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicResponse;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicTool;
 import org.openhab.core.i18n.TranslationProvider;
-import org.openhab.core.thing.Thing;
-import org.openhab.core.thing.ThingRegistry;
-import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
@@ -51,10 +48,6 @@ import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 import org.openhab.core.voice.text.interpreter.llm.LLMToolException;
 import org.openhab.core.voice.text.interpreter.llm.UnrecoverableLLMToolException;
 import org.osgi.framework.Bundle;
-import org.osgi.framework.BundleContext;
-import org.osgi.service.component.annotations.Activate;
-import org.osgi.service.component.annotations.Component;
-import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -66,24 +59,26 @@ import com.google.gson.reflect.TypeToken;
 /**
  * The {@link AnthropicHLIService} is a {@link HumanLanguageInterpreter} implementation based on Anthropic Claude.
  * <p>
- * It uses the handler of an {@code account} Thing, which it looks up in the {@link ThingRegistry} for each request.
- * It is not a {@code ThingHandlerService}: openHAB would bind such a service to the handler only if the interpreter
- * component happened to be registered before the handler initialized, which is not guaranteed after a restart.
+ * Each {@code account} Thing registers its own instance while its handler is initialized (see
+ * {@link AnthropicHandler}), so that the account can be chosen in the voice settings. It is not a
+ * {@code ThingHandlerService}: openHAB binds such a service to the handler only if the service component happens to be
+ * registered before the handler initializes, which is not guaranteed after a restart.
  *
  * @author Uli Jörgens - Initial contribution
  */
-@Component(service = HumanLanguageInterpreter.class)
 @NonNullByDefault
 public class AnthropicHLIService implements HumanLanguageInterpreter {
-    private static final String LABEL = "Anthropic Claude Human Language Interpreter";
+    private static final String LABEL = "Anthropic Claude";
     private static final String ERROR_KEY_MISSING_CONFIG = "hli.error.missing-configuration";
     private static final String ERROR_KEY_TECHNICAL_PROBLEM = "hli.error.technical-problem";
     private static final String ERROR_KEY_REFUSAL = "hli.error.refusal";
     private static final String ERROR_KEY_API = "hli.error.api";
+    private static final String ERROR_KEY_TIMEOUT = "hli.error.timeout";
     private static final String DEFAULT_ERROR_MISSING_CONFIG = "Cannot interpret due to missing configuration.";
     private static final String DEFAULT_ERROR_TECHNICAL_PROBLEM = "Cannot interpret due to a technical problem.";
     private static final String DEFAULT_ERROR_REFUSAL = "Sorry, I can't help with that request.";
     private static final String DEFAULT_ERROR_API = "Cannot interpret, the Anthropic API returned an error: {0}";
+    private static final String DEFAULT_ERROR_TIMEOUT = "Cannot interpret, the answer took too long.";
     private static final String TOOL_GUIDANCE = """
             You have tools available to interact with the smart home. Use them when appropriate.
             If the request cannot be fulfilled by any tool, or it is a general question, answer directly.
@@ -92,37 +87,27 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
 
     private final Logger logger = LoggerFactory.getLogger(AnthropicHLIService.class);
     private static final Gson GSON = new Gson();
+    private final AnthropicHandler handler;
     private final TranslationProvider i18nProvider;
     private final Bundle bundle;
-    private final ThingRegistry thingRegistry;
 
-    @Activate
-    public AnthropicHLIService(final @Reference TranslationProvider i18nProvider,
-            final @Reference ThingRegistry thingRegistry, BundleContext context) {
+    public AnthropicHLIService(AnthropicHandler handler, TranslationProvider i18nProvider, Bundle bundle) {
+        this.handler = handler;
         this.i18nProvider = i18nProvider;
-        this.thingRegistry = thingRegistry;
-        this.bundle = context.getBundle();
-    }
-
-    /**
-     * @return the handler of an {@code account} Thing, preferring one that is online, or {@code null} if there is none
-     */
-    private @Nullable AnthropicHandler findHandler() {
-        return thingRegistry.getAll().stream().filter(thing -> THING_TYPE_ACCOUNT.equals(thing.getThingTypeUID()))
-                .sorted(Comparator.comparing((Thing thing) -> thing.getStatus() != ThingStatus.ONLINE)
-                        .thenComparing(thing -> thing.getUID().getAsString()))
-                .map(Thing::getHandler).filter(AnthropicHandler.class::isInstance).map(AnthropicHandler.class::cast)
-                .findFirst().orElse(null);
+        this.bundle = bundle;
     }
 
     @Override
     public String getId() {
-        return BINDING_ID;
+        return BINDING_ID + ":" + handler.getThing().getUID().getId();
     }
 
     @Override
     public String getLabel(@Nullable Locale locale) {
-        return LABEL;
+        String thingLabel = handler.getThing().getLabel();
+        return LABEL + " ("
+                + (thingLabel != null && !thingLabel.isBlank() ? thingLabel : handler.getThing().getUID().getId())
+                + ")";
     }
 
     @Override
@@ -142,9 +127,9 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
 
     @Override
     public String interpret(Locale locale, String text) throws InterpretationException {
-        AnthropicHandler anthropicHandler = findHandler();
-        AnthropicApiClient apiClient = anthropicHandler != null ? anthropicHandler.getApiClient() : null;
-        if (anthropicHandler == null || apiClient == null) {
+        AnthropicHandler anthropicHandler = handler;
+        AnthropicApiClient apiClient = anthropicHandler.getApiClient();
+        if (apiClient == null) {
             throw missingConfiguration(locale);
         }
         try {
@@ -167,10 +152,10 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
 
     @Override
     public String interpret(Locale locale, InterpreterContext interpreterContext) throws InterpretationException {
-        AnthropicHandler anthropicHandler = findHandler();
-        AnthropicApiClient apiClient = anthropicHandler != null ? anthropicHandler.getApiClient() : null;
-        AnthropicConfiguration config = anthropicHandler != null ? anthropicHandler.getAnthropicConfiguration() : null;
-        if (anthropicHandler == null || apiClient == null || config == null) {
+        AnthropicHandler anthropicHandler = handler;
+        AnthropicApiClient apiClient = anthropicHandler.getApiClient();
+        AnthropicConfiguration config = anthropicHandler.getAnthropicConfiguration();
+        if (apiClient == null || config == null) {
             throw missingConfiguration(locale);
         }
 
@@ -194,6 +179,11 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         List<AnthropicTool> anthropicTools = AnthropicMessageMapper.toTools(tools);
         AnthropicApiClient.Settings settings = anthropicHandler.getSettings(null, null, null, null);
         int maxTurns = config.maxModelTurns > 0 ? config.maxModelTurns : DEFAULT_MAX_MODEL_TURNS;
+        // All model turns of one interpretation share this deadline, so that a voice command cannot block for the
+        // request timeout times the number of turns.
+        long timeoutSeconds = config.interpretationTimeout > 0 ? config.interpretationTimeout
+                : DEFAULT_INTERPRETATION_TIMEOUT;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
 
         // The history is converted once and then only appended to: this keeps the request prefix stable for
         // prompt caching, and keeps this turn's signed thinking blocks valid even if the conversation drops
@@ -205,9 +195,15 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         }
 
         for (int turn = 1; turn <= maxTurns; turn++) {
+            long remainingSeconds = TimeUnit.NANOSECONDS.toSeconds(deadline - System.nanoTime());
+            if (remainingSeconds < 1) {
+                logger.debug("Cannot interpret: interpretation timeout of {} s exceeded", timeoutSeconds);
+                throw new InterpretationException(message(ERROR_KEY_TIMEOUT, DEFAULT_ERROR_TIMEOUT, locale));
+            }
             AnthropicResponse response;
             try {
-                response = apiClient.sendMessages(messages, anthropicTools, systemMessage, locationContext, settings);
+                response = apiClient.sendMessages(messages, anthropicTools, systemMessage, locationContext,
+                        settings.withMaxTimeout((int) Math.min(remainingSeconds, Integer.MAX_VALUE)));
                 anthropicHandler.reportRequestResult(null);
             } catch (AnthropicApiException e) {
                 throw requestFailed(anthropicHandler, locale, e);

@@ -32,6 +32,7 @@ public class AnthropicConfiguration {
     public String effort = DEFAULT_EFFORT;
     public int maxTokens = DEFAULT_MAX_TOKENS;
     public int maxModelTurns = DEFAULT_MAX_MODEL_TURNS;
+    public int interpretationTimeout = DEFAULT_INTERPRETATION_TIMEOUT;
     public boolean thinking = true;
     public boolean refusalFallback = true;
 }

@@ -21,16 +21,17 @@ Things must be added manually.
 
 The `account` Thing requires an API key, which can be created in the [Claude Console](https://platform.claude.com/settings/keys).
 
-| Name            | Type    | Description                                                                                                                                   | Default         | Required | Advanced |
-|-----------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------|-----------------|----------|----------|
-| apiKey          | text    | The API key to authenticate against the Anthropic API.                                                                                        | N/A             | yes      | no       |
-| model           | text    | The model to use ([Models](https://platform.claude.com/docs/en/about-claude/models/overview), [Pricing](https://claude.com/pricing#api)).     | claude-opus-5-5 | no       | no       |
-| effort          | text    | How much effort the model spends on thinking and on its answer (`low`, `medium`, `high`, `xhigh`, `max`). Empty uses the model's default.     | low             | no       | no       |
-| maxTokens       | integer | The maximum number of tokens to generate in a response, including thinking.                                                                   | 16000           | no       | yes      |
-| maxModelTurns   | integer | The maximum number of interaction turns with the model allowed in a single request to prevent infinite loops and excess resource usage.       | 10              | no       | yes      |
-| thinking        | boolean | Requests adaptive thinking with a summary of the model's reasoning. Disable it for older models without adaptive thinking, such as Haiku 4.5. | true            | no       | yes      |
-| refusalFallback | boolean | When the model declines a request for safety reasons, lets the API retry it on a fallback model. Only used with models that support it.       | true            | no       | yes      |
-| requestTimeout  | integer | Timeout in seconds for API requests.                                                                                                          | 60              | no       | yes      |
+| Name                  | Type    | Description                                                                                                                                   | Default         | Required | Advanced |
+|-----------------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------|-----------------|----------|----------|
+| apiKey                | text    | The API key to authenticate against the Anthropic API.                                                                                        | N/A             | yes      | no       |
+| model                 | text    | The model to use ([Models](https://platform.claude.com/docs/en/about-claude/models/overview), [Pricing](https://claude.com/pricing#api)).     | claude-opus-5-5 | no       | no       |
+| effort                | text    | How much effort the model spends on thinking and on its answer (`low`, `medium`, `high`, `xhigh`, `max`). Empty uses the model's default.     | low             | no       | no       |
+| maxTokens             | integer | The maximum number of tokens to generate in a response, including thinking.                                                                   | 16000           | no       | yes      |
+| maxModelTurns         | integer | The maximum number of interaction turns with the model allowed in a single request to prevent infinite loops and excess resource usage.       | 10              | no       | yes      |
+| interpretationTimeout | integer | The maximum time in seconds for answering one request to the human language interpreter, including all model turns and tool calls.            | 60              | no       | yes      |
+| thinking              | boolean | Requests adaptive thinking with a summary of the model's reasoning. Disable it for older models without adaptive thinking, such as Haiku 4.5. | true            | no       | yes      |
+| refusalFallback       | boolean | When the model declines a request for safety reasons, lets the API retry it on a fallback model. Models that don't accept it are detected.    | true            | no       | yes      |
+| requestTimeout        | integer | Timeout in seconds for API requests.                                                                                                          | 60              | no       | yes      |
 
 The model can be selected from the list of models available to the API key, or entered manually.
 For a voice assistant, a faster and cheaper model such as `claude-haiku-5-5` is a good choice; larger models handle complex requests better.
@@ -151,16 +152,16 @@ console.info("Anthropic Response 3: " + response3);
 
 ## Human Language Interpreter
 
-The `account` Thing automatically registers a human language interpreter implementation.
+Each `account` Thing registers its own human language interpreter, named _Anthropic Claude (Thing label)_ with the ID `anthropic:<thingId>`.
 
-To configure the Anthropic HLI as default, go to _Settings_ → _Voice_ and select _Anthropic Claude Human Language Interpreter_ as default.
+To configure it as default, go to _Settings_ → _Voice_ and select it as the default human language interpreter.
 
 In that place, you can also configure the system prompt used to instruct the LLM on how to process the user's input.
-The model, effort, maximum tokens and maximum model turns can be configured in the Thing configuration.
+The model, effort, maximum tokens, maximum model turns and interpretation timeout can be configured in the Thing configuration.
 
 The interpreter lets Claude use the tools openHAB provides, for example to find Items, read their state and send commands.
 When thinking is enabled, a summary of the model's reasoning is added to the conversation.
-Requests use prompt caching, which lowers the cost of repeated requests with the same system prompt and tools.
+Requests use prompt caching, which lowers the cost of repeated requests with the same system prompt and tools, also across conversations and voice satellites.
 openHAB adds all Items the user can access to the system prompt, so with many Items each request is large.
 On large installations, consider a smaller model such as `claude-sonnet-5-5` or `claude-haiku-5-5` to reduce cost.
 

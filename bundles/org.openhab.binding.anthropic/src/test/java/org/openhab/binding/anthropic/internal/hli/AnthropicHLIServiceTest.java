@@ -26,6 +26,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.openhab.binding.anthropic.internal.AnthropicBindingConstants;
 import org.openhab.binding.anthropic.internal.AnthropicConfiguration;
 import org.openhab.binding.anthropic.internal.AnthropicHandler;
@@ -37,8 +38,6 @@ import org.openhab.binding.anthropic.internal.api.dto.AnthropicMessage;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicResponse;
 import org.openhab.core.i18n.TranslationProvider;
 import org.openhab.core.thing.Thing;
-import org.openhab.core.thing.ThingRegistry;
-import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
@@ -92,14 +91,11 @@ public class AnthropicHLIServiceTest {
         when(context.getBundle()).thenReturn(typedMock(Bundle.class));
 
         Thing thing = typedMock(Thing.class);
-        when(thing.getThingTypeUID()).thenReturn(AnthropicBindingConstants.THING_TYPE_ACCOUNT);
         when(thing.getUID()).thenReturn(new ThingUID(AnthropicBindingConstants.THING_TYPE_ACCOUNT, "test"));
-        when(thing.getStatus()).thenReturn(ThingStatus.ONLINE);
-        when(thing.getHandler()).thenReturn(handler);
-        ThingRegistry thingRegistry = typedMock(ThingRegistry.class);
-        when(thingRegistry.getAll()).thenReturn(List.of(thing));
+        when(thing.getLabel()).thenReturn("Claude");
+        when(handler.getThing()).thenReturn(thing);
 
-        service = new AnthropicHLIService(i18n, thingRegistry, context);
+        service = new AnthropicHLIService(handler, i18n, context.getBundle());
     }
 
     private LLMTool stateTool() {
@@ -236,21 +232,40 @@ public class AnthropicHLIServiceTest {
     }
 
     @Test
-    public void missingAccountThingIsReportedAsMissingConfiguration() throws Exception {
-        ThingRegistry emptyRegistry = typedMock(ThingRegistry.class);
-        when(emptyRegistry.getAll()).thenReturn(List.of());
-        TranslationProvider i18n = typedMock(TranslationProvider.class);
-        when(i18n.getText(any(), anyString(), anyString(), any())).thenAnswer(i -> i.getArgument(2));
-        BundleContext context = typedMock(BundleContext.class);
-        when(context.getBundle()).thenReturn(typedMock(Bundle.class));
-        AnthropicHLIService unconfigured = new AnthropicHLIService(i18n, emptyRegistry, context);
+    public void uninitializedAccountIsReportedAsMissingConfiguration() throws Exception {
+        when(handler.getApiClient()).thenReturn(null);
         Conversation conversation = new Conversation("test");
         conversation.addMessage(ConversationRole.USER, "Hello");
 
-        InterpretationException e = assertThrows(InterpretationException.class,
-                () -> unconfigured.interpret(Locale.ENGLISH,
-                        new InterpreterContext(conversation, List.of(), null, "You control a smart home.")));
+        InterpretationException e = assertThrows(InterpretationException.class, () -> service.interpret(Locale.ENGLISH,
+                new InterpreterContext(conversation, List.of(), null, "You control a smart home.")));
         assertEquals("Cannot interpret due to missing configuration.", e.getMessage());
+    }
+
+    @Test
+    public void interpreterIsNamedAfterTheAccountThing() {
+        assertEquals("anthropic:test", service.getId());
+        assertEquals("Anthropic Claude (Claude)", service.getLabel(Locale.ENGLISH));
+    }
+
+    @Test
+    public void requestTimeoutIsLimitedByTheInterpretationTimeout() throws Exception {
+        AnthropicConfiguration config = new AnthropicConfiguration();
+        config.interpretationTimeout = 5;
+        when(handler.getAnthropicConfiguration()).thenReturn(config);
+        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any()))
+                .thenReturn(response("end_turn", "[{\"type\":\"text\",\"text\":\"Done.\"}]"));
+        Conversation conversation = new Conversation("test");
+        conversation.addMessage(ConversationRole.USER, "Hello");
+
+        service.interpret(Locale.ENGLISH,
+                new InterpreterContext(conversation, List.of(), null, "You control a smart home."));
+
+        ArgumentCaptor<AnthropicApiClient.Settings> settings = ArgumentCaptor
+                .forClass(AnthropicApiClient.Settings.class);
+        verify(apiClient).sendMessages(anyList(), anyList(), anyString(), any(), settings.capture());
+        int timeout = Objects.requireNonNull(settings.getValue()).timeoutSeconds();
+        assertTrue(timeout > 0 && timeout <= 5, "request timeout " + timeout + " must not exceed 5 s");
     }
 
     @Test

@@ -27,6 +27,8 @@ import org.openhab.binding.anthropic.internal.api.AnthropicApiClient;
 import org.openhab.binding.anthropic.internal.api.AnthropicApiException;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicModel;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicResponse;
+import org.openhab.binding.anthropic.internal.hli.AnthropicHLIService;
+import org.openhab.core.i18n.TranslationProvider;
 import org.openhab.core.io.net.http.HttpClientFactory;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.thing.Channel;
@@ -37,6 +39,9 @@ import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.binding.BaseThingHandler;
 import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.types.Command;
+import org.openhab.core.voice.text.HumanLanguageInterpreter;
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.ServiceRegistration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -54,10 +59,16 @@ public class AnthropicHandler extends BaseThingHandler {
     private volatile @Nullable AnthropicApiClient apiClient;
     private volatile List<AnthropicModel> models = List.of();
     private @Nullable ScheduledFuture<?> initFuture;
+    private final TranslationProvider i18nProvider;
+    private final BundleContext bundleContext;
+    private @Nullable ServiceRegistration<?> interpreterRegistration;
 
-    public AnthropicHandler(Thing thing, HttpClientFactory httpClientFactory) {
+    public AnthropicHandler(Thing thing, HttpClientFactory httpClientFactory, TranslationProvider i18nProvider,
+            BundleContext bundleContext) {
         super(thing);
         this.httpClient = httpClientFactory.getCommonHttpClient();
+        this.i18nProvider = i18nProvider;
+        this.bundleContext = bundleContext;
     }
 
     public @Nullable AnthropicConfiguration getAnthropicConfiguration() {
@@ -143,6 +154,7 @@ public class AnthropicHandler extends BaseThingHandler {
     @Override
     public void initialize() {
         cancelInit();
+        registerInterpreter();
         AnthropicConfiguration c = getConfigAs(AnthropicConfiguration.class);
         config = c;
         if (c.apiKey.isBlank()) {
@@ -177,8 +189,35 @@ public class AnthropicHandler extends BaseThingHandler {
     @Override
     public void dispose() {
         cancelInit();
+        unregisterInterpreter();
         apiClient = null;
         super.dispose();
+    }
+
+    /**
+     * Registers this account's human language interpreter, so that it can be chosen in the voice settings.
+     * <p>
+     * The handler registers it itself rather than through {@link #getServices()}: openHAB binds a
+     * {@code ThingHandlerService} that is also a component to the handler only if the component is registered before
+     * the handler initializes, which is not guaranteed after a restart.
+     */
+    private synchronized void registerInterpreter() {
+        if (interpreterRegistration == null) {
+            interpreterRegistration = bundleContext.registerService(HumanLanguageInterpreter.class,
+                    new AnthropicHLIService(this, i18nProvider, bundleContext.getBundle()), null);
+        }
+    }
+
+    private synchronized void unregisterInterpreter() {
+        ServiceRegistration<?> registration = interpreterRegistration;
+        interpreterRegistration = null;
+        if (registration != null) {
+            try {
+                registration.unregister();
+            } catch (IllegalStateException e) {
+                // already unregistered because the bundle is stopping
+            }
+        }
     }
 
     private void cancelInit() {

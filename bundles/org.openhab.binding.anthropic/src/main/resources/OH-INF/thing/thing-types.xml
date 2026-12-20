@@ -74,6 +74,13 @@
 				<default>10</default>
 				<advanced>true</advanced>
 			</parameter>
+			<parameter name="interpretationTimeout" type="integer" groupName="hli" min="1" unit="s">
+				<label>Interpretation Timeout</label>
+				<description>The maximum time in seconds for answering one request to the human language interpreter, including all
+					model turns and tool calls.</description>
+				<default>60</default>
+				<advanced>true</advanced>
+			</parameter>
 			<parameter name="thinking" type="boolean" groupName="hli">
 				<label>Thinking</label>
 				<description>Requests adaptive thinking with a summary of the model's reasoning. Disable it for older models that do
