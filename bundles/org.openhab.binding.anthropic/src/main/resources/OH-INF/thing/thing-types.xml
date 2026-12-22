@@ -81,6 +81,14 @@
 				<default>60</default>
 				<advanced>true</advanced>
 			</parameter>
+			<parameter name="conversationMemory" type="integer" groupName="hli" min="0" unit="s">
+				<label>Conversation Memory</label>
+				<description>How long in seconds the interpreter remembers earlier requests and answers for follow-up requests, when
+					the client does not name a conversation (voice dialogs, Siri shortcuts, plain REST calls). All such clients share
+					this memory. 0 disables it.</description>
+				<default>120</default>
+				<advanced>true</advanced>
+			</parameter>
 			<parameter name="thinking" type="boolean" groupName="hli">
 				<label>Thinking</label>
 				<description>Requests adaptive thinking with a summary of the model's reasoning. Disable it for older models that do

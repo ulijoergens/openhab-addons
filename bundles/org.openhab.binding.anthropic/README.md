@@ -29,6 +29,7 @@ The `account` Thing requires an API key, which can be created in the [Claude Con
 | maxTokens             | integer | The maximum number of tokens to generate in a response, including thinking.                                                                   | 16000           | no       | yes      |
 | maxModelTurns         | integer | The maximum number of interaction turns with the model allowed in a single request to prevent infinite loops and excess resource usage.       | 10              | no       | yes      |
 | interpretationTimeout | integer | The maximum time in seconds for answering one request to the human language interpreter, including all model turns and tool calls.            | 60              | no       | yes      |
+| conversationMemory    | integer | How long in seconds earlier requests and answers are remembered for follow-ups, when the client names no conversation. 0 disables it.         | 120             | no       | yes      |
 | thinking              | boolean | Requests adaptive thinking with a summary of the model's reasoning. Disable it for older models without adaptive thinking, such as Haiku 4.5. | true            | no       | yes      |
 | refusalFallback       | boolean | When the model declines a request for safety reasons, lets the API retry it on a fallback model. Models that don't accept it are detected.    | true            | no       | yes      |
 | requestTimeout        | integer | Timeout in seconds for API requests.                                                                                                          | 60              | no       | yes      |
@@ -162,6 +163,10 @@ The model, effort, maximum tokens, maximum model turns and interpretation timeou
 The interpreter lets Claude use the tools openHAB provides, for example to find Items, read their state and send commands.
 When thinking is enabled, a summary of the model's reasoning is added to the conversation.
 Requests use prompt caching, which lowers the cost of repeated requests with the same system prompt and tools, also across conversations and voice satellites.
+Clients that name a conversation, such as the Main UI chat, keep their history in openHAB.
+Voice dialogs, Siri shortcuts and plain REST calls name none, so the interpreter remembers their last requests and answers itself, for the time set in `conversationMemory`.
+This lets a follow-up such as "switch it off again" or the answer to a question such as "Which car?" work.
+All clients without a conversation share this memory.
 openHAB adds all Items the user can access to the system prompt, so with many Items each request is large.
 On large installations, consider a smaller model such as `claude-sonnet-5-5` or `claude-haiku-5-5` to reduce cost.
 
