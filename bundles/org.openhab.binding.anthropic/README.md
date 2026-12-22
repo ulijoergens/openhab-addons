@@ -170,6 +170,20 @@ All clients without a conversation share this memory.
 openHAB adds all Items the user can access to the system prompt, so with many Items each request is large.
 On large installations, consider a smaller model such as `claude-sonnet-5-5` or `claude-haiku-5-5` to reduce cost.
 
+### Additional Tools
+
+The add-on provides these tools to all human language interpreters, in addition to the ones openHAB provides:
+
+| Tool                      | Description                                                                                                      |
+|---------------------------|------------------------------------------------------------------------------------------------------------------|
+| `item-get-states`         | Gets the states of several Items, or of all members of a group, in one call, optionally only those in one state. |
+| `item-schedule-command`   | Sends a command to an Item later, after a duration, at a date and time or at the next occurrence of a time.      |
+| `item-scheduled-commands` | Lists the scheduled commands, or cancels one or all of them.                                                     |
+
+Scheduled commands are kept in memory: they are lost when openHAB or the add-on restarts.
+At most 50 commands can be scheduled, at most 7 days ahead.
+The Item's voice permission is checked when a command is scheduled, and again when it is sent.
+
 If the Anthropic API rejects a request, for example because the account's credit balance is too low, the interpreter answers with the API's error message.
 The Thing then goes `OFFLINE` with that message, and returns to `ONLINE` with the next successful request.
 
