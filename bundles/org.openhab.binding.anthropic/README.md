@@ -31,6 +31,7 @@ The `account` Thing requires an API key, which can be created in the [Claude Con
 | interpretationTimeout  | integer | The maximum time in seconds for answering one request to the human language interpreter, including all model turns and tool calls.            | 60              | no       | yes      |
 | conversationMemory     | integer | How long in seconds earlier requests and answers are remembered for follow-ups, when the client names no conversation. 0 disables it.         | 120             | no       | yes      |
 | confirmMultipleDevices | boolean | Asks before sending commands that would control more than one device in one request, counting every device of a group.                        | true            | no       | yes      |
+| blockUnlocking         | boolean | Refuses commands that could open or unlock doors, locks, gates and garage doors; locking and closing stay allowed.                            | true            | no       | yes      |
 | thinking               | boolean | Requests adaptive thinking with a summary of the model's reasoning. Disable it for older models without adaptive thinking, such as Haiku 4.5. | true            | no       | yes      |
 | refusalFallback        | boolean | When the model declines a request for safety reasons, lets the API retry it on a fallback model. Models that don't accept it are detected.    | true            | no       | yes      |
 | requestTimeout         | integer | Timeout in seconds for API requests.                                                                                                          | 60              | no       | yes      |
@@ -172,6 +173,12 @@ All clients without a conversation share this memory.
 With `confirmMultipleDevices`, the interpreter holds back commands that would control more than one device within one request, counting every device of a group, and lets Claude ask first.
 This protects against misheard voice commands, such as "the whole light" instead of "the hall light", switching many devices.
 The confirmation must come with the next request ("Yes") within 2 minutes; then Claude sends the same commands again.
+
+With `blockUnlocking`, the interpreter refuses any command that could open or unlock a door, lock, gate or garage door, so that a misheard sentence such as "Hey, open up!" cannot let anybody in.
+Locking, closing and stopping such devices stay allowed.
+Devices are recognized by the door, lock and gate tags of the semantic model on the Item or its groups, or by words such as door, lock, gate or opener in the Item's name or label.
+A command to a group is refused if any of its members is such a device.
+To block an Item for all interpreters, set its voice permission to read-only in openHAB instead.
 
 openHAB adds all Items the user can access to the system prompt, so with many Items each request is large.
 On large installations, consider a smaller model such as `claude-sonnet-5-5` or `claude-haiku-5-5` to reduce cost.

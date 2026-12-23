@@ -587,4 +587,24 @@ public class AnthropicHLIServiceTest {
 
         assertEquals(List.of("Hall_Light=ON", "Kitchen_Light=ON"), sentCommands);
     }
+
+    @Test
+    public void unlockingIsRefused() throws Exception {
+        SwitchItem lock = new SwitchItem("Front_Door_Lock");
+        when(itemRegistry.get("Front_Door_Lock")).thenReturn(lock);
+        doAnswer(invocation -> {
+            List<AnthropicMessage> messages = invocation.getArgument(0);
+            sentMessages.add(List.copyOf(messages));
+            return sentMessages.size() == 1
+                    ? response("tool_use",
+                            "[{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"item-send-command\","
+                                    + "\"input\":{\"itemName\":\"Front_Door_Lock\",\"command\":\"OFF\"}}]")
+                    : response("end_turn", "[{\"type\":\"text\",\"text\":\"I can't do that.\"}]");
+        }).when(apiClient).sendMessages(anyList(), anyList(), anyString(), any(), any());
+
+        command("Hey, open up!");
+
+        assertEquals(List.of(), sentCommands);
+        assertTrue(lastToolResult(sentMessages.get(1)).contains("Refused for safety"));
+    }
 }

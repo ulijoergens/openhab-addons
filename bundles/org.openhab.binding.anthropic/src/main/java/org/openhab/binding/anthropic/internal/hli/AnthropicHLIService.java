@@ -107,6 +107,7 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
     private final ItemRegistry itemRegistry;
     private final ConversationMemory memory;
     private final CommandConfirmation confirmation;
+    private final AccessDevicePolicy accessPolicy;
     private final AtomicLong requestCounter = new AtomicLong();
 
     public AnthropicHLIService(AnthropicHandler handler, TranslationProvider i18nProvider, ItemRegistry itemRegistry,
@@ -122,6 +123,7 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         this.bundle = bundle;
         this.memory = new ConversationMemory(clock);
         this.confirmation = new CommandConfirmation(clock);
+        this.accessPolicy = new AccessDevicePolicy(itemRegistry);
     }
 
     @Override
@@ -233,7 +235,7 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         }
 
         CommandGuard guard = new CommandGuard(conversation.getId(), requestCounter.incrementAndGet(),
-                config.confirmMultipleDevices);
+                config.confirmMultipleDevices, config.blockUnlocking);
         for (int turn = 1; turn <= maxTurns; turn++) {
             long remainingSeconds = TimeUnit.NANOSECONDS.toSeconds(deadline - System.nanoTime());
             if (remainingSeconds < 1) {
@@ -318,9 +320,16 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             AnthropicLLMToolCall call = new AnthropicLLMToolCall(tool != null ? tool.getUID() : name, params, id,
                     results.isEmpty() ? null : Boolean.TRUE);
             addMessage(conversation, ConversationRole.TOOL_CALL, call.toJson(), locale);
-            AnthropicToolResult result = heldBack != null && tool != null && COMMAND_TOOLS.contains(tool.getUID())
-                    ? AnthropicToolResult.error(heldBack)
-                    : execute(tool, name, params, locale);
+            boolean isCommand = tool != null && COMMAND_TOOLS.contains(tool.getUID());
+            String refusal = isCommand ? guard.refusal(params) : null;
+            AnthropicToolResult result;
+            if (refusal != null) {
+                result = AnthropicToolResult.error(refusal);
+            } else if (isCommand && heldBack != null) {
+                result = AnthropicToolResult.error(heldBack);
+            } else {
+                result = execute(tool, name, params, locale);
+            }
             addMessage(conversation, ConversationRole.TOOL_RETURN, result.content(), locale);
             results.add(AnthropicContentBlock.toolResult(id, result.content(), result.isError()));
         }
@@ -361,12 +370,14 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         private final String conversationId;
         private final long request;
         private final boolean enabled;
+        private final boolean blockUnlocking;
         private final Set<String> controlledDevices = new LinkedHashSet<>();
 
-        CommandGuard(String conversationId, long request, boolean enabled) {
+        CommandGuard(String conversationId, long request, boolean enabled, boolean blockUnlocking) {
             this.conversationId = conversationId;
             this.request = request;
             this.enabled = enabled;
+            this.blockUnlocking = blockUnlocking;
         }
 
         /**
@@ -387,8 +398,11 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                     continue;
                 }
                 Map<String, Object> params = toParams(block.get("input"));
-                String itemName = ItemStatesLLMTool.itemName(params.get("itemName") instanceof String s ? s : "");
-                String command = params.get("command") instanceof String s ? s.trim().toUpperCase(Locale.ROOT) : "";
+                if (refusal(params) != null) {
+                    continue;
+                }
+                String itemName = itemName(params);
+                String command = command(params);
                 commands.add(itemName + "=" + command);
                 devices.addAll(devices(itemName));
             }
@@ -407,6 +421,22 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                     + (controlledDevices.isEmpty() ? "" : " in addition to the ones already controlled") + ": " + listed
                     + ". Ask the user whether to go ahead, naming the devices or their number. "
                     + "If they agree, make exactly the same tool calls again.";
+        }
+
+        /**
+         * Returns why a command call is refused outright, or null.
+         */
+        @Nullable
+        String refusal(Map<String, Object> params) {
+            return blockUnlocking ? accessPolicy.refusal(itemName(params), command(params)) : null;
+        }
+
+        private static String itemName(Map<String, Object> params) {
+            return ItemStatesLLMTool.itemName(params.get("itemName") instanceof String s ? s : "");
+        }
+
+        private static String command(Map<String, Object> params) {
+            return params.get("command") instanceof String s ? s.trim().toUpperCase(Locale.ROOT) : "";
         }
 
         private Set<String> devices(String itemName) {
