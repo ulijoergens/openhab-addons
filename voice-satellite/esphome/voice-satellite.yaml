@@ -6,7 +6,8 @@
 # - "Wake word" select: Hey openHAB (default), Hey Jarvis, Hey Mycroft, Alexa, Okay Nabu.
 # - "Privacy" switch: wake word off, microphone stopped; only push-to-talk works.
 # - Push-to-talk: hold the BOOT button (GPIO0) while speaking.
-# - The on-board LED (GPIO2) is lit while the satellite listens to a command.
+# - On-board LED (GPIO2): steady = listening, pulsing = question received and
+#   being answered, fast flashing = error.
 #
 # Models: put hey_openhab, hey_jarvis, hey_mycroft and alexa (.json + .tflite)
 # into models/ next to this file (see README.md). okay_nabu is downloaded by ESPHome.
@@ -107,8 +108,13 @@ voice_assistant:
   noise_suppression_level: 2
   auto_gain: 31dBFS
   on_listening:
-    - light.turn_on: status_led
+    - light.turn_on:
+        id: status_led
+        brightness: 100%
+        effect: none
   on_stt_vad_end:
+    - script.execute: show_thinking
+  on_tts_start:
     - light.turn_off: status_led
   on_stt_end:
     - logger.log:
@@ -118,14 +124,24 @@ voice_assistant:
     - light.turn_off: status_led
     - script.execute: resume_wake_word
   on_error:
-    - light.turn_off: status_led
+    - light.turn_on:
+        id: status_led
+        effect: Error
     - logger.log:
         level: WARN
         format: "Voice error %s: %s"
         args: [code.c_str(), message.c_str()]
+    - delay: 2s
+    - light.turn_off: status_led
     - script.execute: resume_wake_word
 
 script:
+  # The question was received: pulse the LED until the answer starts
+  - id: show_thinking
+    then:
+      - light.turn_on:
+          id: status_led
+          effect: Thinking
   # Exactly one model is enabled: the one chosen in the "Wake word" select
   - id: apply_wake_word
     then:
@@ -207,18 +223,36 @@ binary_sensor:
                 format: "openHAB is not ready, ignoring push-to-talk"
     on_release:
       - voice_assistant.stop
+      - if:
+          condition: voice_assistant.is_running
+          then:
+            - script.execute: show_thinking
       - delay: 500ms
       - script.execute: resume_wake_word
 
 output:
-  - platform: gpio
+  - platform: ledc
     id: led_out
     pin:
       number: GPIO2
       ignore_strapping_warning: true
 
 light:
-  - platform: binary
+  - platform: monochromatic
     id: status_led
     output: led_out
     internal: true
+    default_transition_length: 0s
+    effects:
+      - pulse:
+          name: Thinking
+          transition_length: 300ms
+          update_interval: 300ms
+      - strobe:
+          name: Error
+          colors:
+            - state: true
+              brightness: 100%
+              duration: 100ms
+            - state: false
+              duration: 100ms
