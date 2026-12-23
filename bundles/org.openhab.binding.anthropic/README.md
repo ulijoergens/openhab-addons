@@ -165,16 +165,17 @@ The model, effort, maximum tokens, maximum model turns and interpretation timeou
 The interpreter lets Claude use the tools openHAB provides, for example to find Items, read their state and send commands.
 When thinking is enabled, a summary of the model's reasoning is added to the conversation.
 Turning `thinking` off makes answers to simple requests faster, at the price of less care with complicated ones; models that always think, such as Claude Opus 5.5, ignore the setting.
-When commands complete a request, Claude gives its answer together with them, and the interpreter returns it as soon as all commands were sent, without asking Claude again.
 Requests use prompt caching, which lowers the cost of repeated requests with the same system prompt and tools, also across conversations and voice satellites.
 Clients that name a conversation, such as the Main UI chat, keep their history in openHAB.
 Voice dialogs, Siri shortcuts and plain REST calls name none, so the interpreter remembers their last requests and answers itself, for the time set in `conversationMemory`.
 This lets a follow-up such as "switch it off again" or the answer to a question such as "Which car?" work.
 All clients without a conversation share this memory.
 
-With `confirmMultipleDevices`, the interpreter holds back commands that would control more than one device within one request, counting every device of a group, and lets Claude ask first.
+With `confirmMultipleDevices`, the interpreter holds back commands that would control more than one device within one request, counting every device of a group, and asks first.
+openHAB words the question from the held back commands, for example "This would switch off 8 lights. Should I go ahead?", so that a "yes" can only send what was asked about.
+If Claude asks whether to go ahead without naming the commands, the interpreter requests them from Claude first.
 This protects against misheard voice commands, such as "the whole light" instead of "the hall light", switching many devices.
-The confirmation must come with the next request ("Yes") within 2 minutes; then Claude sends the same commands again.
+The confirmation must come with the next request ("Yes", but not another question) within 2 minutes; then Claude sends the same commands again.
 
 With `blockUnlocking`, the interpreter refuses any command that could open or unlock a door, lock, gate or garage door, so that a misheard sentence such as "Hey, open up!" cannot let anybody in.
 Locking, closing and stopping such devices stay allowed.

@@ -51,6 +51,8 @@ class AccessDevicePolicy {
     private static final Set<String> EXCLUDED_WORDS = Set.of("light", "lights", "lamp", "spot", "spots", "bulb", "cam",
             "camera", "frigate", "signal");
     private static final Set<String> EXCLUDED_TYPES = Set.of("Color", "Dimmer", "Image", "Player");
+    private static final Set<String> LIGHT_TAGS = Set.of("light", "lightbulb", "lightstripe");
+    private static final Set<String> LIGHT_WORDS = Set.of("light", "lights", "lamp", "spot", "spots", "bulb");
     private static final Set<String> CLOSING_COMMANDS = Set.of("DOWN", "CLOSE", "CLOSED", "LOCK", "STOP");
     private static final int MAX_GROUP_DEPTH = 10;
 
@@ -115,6 +117,10 @@ class AccessDevicePolicy {
             }
         }
         return words.isEmpty() ? Set.of("") : words;
+    }
+
+    boolean isLight(Item item) {
+        return hasTagOrWord(item, LIGHT_TAGS, LIGHT_WORDS);
     }
 
     boolean isAccessDevice(Item item) {

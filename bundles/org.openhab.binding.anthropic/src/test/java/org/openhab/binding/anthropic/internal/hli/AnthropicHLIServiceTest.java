@@ -53,7 +53,6 @@ import org.openhab.core.voice.text.InterpreterContext;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationRole;
 import org.openhab.core.voice.text.interpreter.llm.LLMTool;
-import org.openhab.core.voice.text.interpreter.llm.LLMToolException;
 import org.openhab.core.voice.text.interpreter.llm.LLMToolParam;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
@@ -125,6 +124,8 @@ public class AnthropicHLIServiceTest {
 
         TranslationProvider i18n = typedMock(TranslationProvider.class);
         when(i18n.getText(any(), anyString(), anyString(), any())).thenAnswer(i -> i.getArgument(2));
+        when(i18n.getText(any(), anyString(), anyString(), any(), any()))
+                .thenAnswer(i -> i.<String> getArgument(2).replace("{0}", String.valueOf(i.<Object> getArgument(4))));
         BundleContext context = typedMock(BundleContext.class);
         when(context.getBundle()).thenReturn(typedMock(Bundle.class));
 
@@ -465,10 +466,7 @@ public class AnthropicHLIServiceTest {
             }
 
             @Override
-            public String call(Map<String, Object> params, @Nullable Locale locale) throws LLMToolException {
-                if ("Broken_Light".equals(params.get("itemName"))) {
-                    throw new LLMToolException("Item not found");
-                }
+            public String call(Map<String, Object> params, @Nullable Locale locale) {
                 sentCommands.add(params.get("itemName") + "=" + params.get("command"));
                 return "Sent";
             }
@@ -525,67 +523,19 @@ public class AnthropicHLIServiceTest {
         assertEquals(List.of("Hall_Light=ON"), sentCommands);
     }
 
-    private static String withText(String text, String toolCalls) {
-        return "[{\"type\":\"text\",\"text\":\"" + text + "\"}," + toolCalls.substring(1);
-    }
-
-    @Test
-    public void answerGivenWithASentCommandNeedsNoSecondRequest() throws Exception {
-        modelSends(withText("The hall light is on.", commandCalls("Hall_Light")));
-
-        assertEquals("The hall light is on.", command("Turn on the hall light"));
-
-        assertEquals(List.of("Hall_Light=ON"), sentCommands);
-        assertEquals(1, sentMessages.size());
-
-        // the follow-up request knows the command and the answer
-        command("And now?");
-        List<AnthropicMessage> followUp = sentMessages.get(1);
-        assertEquals(List.of("user", "assistant", "user", "assistant", "user"),
-                followUp.stream().map(AnthropicMessage::role).toList());
-        assertEquals("The hall light is on.", ((AnthropicContentBlock) followUp.get(3).content().getFirst()).text());
-    }
-
-    @Test
-    public void answerGivenWithHeldBackCommandsIsNotUsed() throws Exception {
-        modelSends(withText("Both lights are on.", commandCalls("Hall_Light", "Kitchen_Light")));
-
-        assertEquals("OK", command("Turn on the hall and kitchen lights"));
-        assertEquals(List.of(), sentCommands);
-
-        assertEquals("Both lights are on.", command("Yes"));
-        assertEquals(List.of("Hall_Light=ON", "Kitchen_Light=ON"), sentCommands);
-    }
-
-    @Test
-    public void answerGivenWithAFailedCommandIsNotUsed() throws Exception {
-        modelSends(withText("Done.", commandCalls("Hall_Light", "Broken_Light")));
-        config.confirmMultipleDevices = false;
-
-        assertEquals("OK", command("Turn on the lights"));
-        assertEquals(2, sentMessages.size());
-    }
-
-    @Test
-    public void answerGivenWithOtherToolsIsNotUsed() throws Exception {
-        modelSends(withText("Let me check.",
-                "[{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"Item_State\",\"input\":{\"item\":\"Lamp1\"}}]"));
-        Conversation conversation = new Conversation("");
-        conversation.addMessage(ConversationRole.USER, "Is Lamp1 on?");
-
-        assertEquals("OK", service.interpret(Locale.ENGLISH,
-                new InterpreterContext(conversation, List.of(stateTool()), null, "You control a smart home.")));
-    }
-
     @Test
     public void commandsToSeveralDevicesWaitForConfirmation() throws Exception {
         modelSends(commandCalls("Hall_Light", "Kitchen_Light"));
 
-        command("Turn on the hall and kitchen lights");
+        when(itemRegistry.get("Hall_Light")).thenReturn(new SwitchItem("Hall_Light"));
+        when(itemRegistry.get("Kitchen_Light")).thenReturn(new SwitchItem("Kitchen_Light"));
 
+        assertEquals("This would switch on 2 lights. Should I go ahead?",
+                command("Turn on the hall and kitchen lights"));
+
+        // openHAB asks without another request
+        assertEquals(1, sentMessages.size());
         assertEquals(List.of(), sentCommands);
-        assertTrue(lastToolResult(sentMessages.get(1)).contains("confirmation needed"));
-        assertTrue(lastToolResult(sentMessages.get(1)).contains("2 devices: Hall_Light, Kitchen_Light"));
 
         command("Yes");
 
@@ -601,11 +551,70 @@ public class AnthropicHLIServiceTest {
         when(itemRegistry.get("Lights")).thenReturn(lights);
         modelSends(commandCalls("Lights"));
 
-        command("Turn the whole light on");
+        assertEquals("This would switch on 35 devices. Should I go ahead?", command("Turn the whole light on"));
 
         assertEquals(List.of(), sentCommands);
-        assertTrue(lastToolResult(sentMessages.get(1)).contains("35 devices"));
-        assertTrue(lastToolResult(sentMessages.get(1)).contains("and 25 more"));
+    }
+
+    @Test
+    public void anotherQuestionIsNoConfirmation() throws Exception {
+        modelSends(commandCalls("Hall_Light", "Kitchen_Light"));
+
+        command("Turn on the hall and kitchen lights");
+        command("Is the hall light on?");
+
+        assertEquals(List.of(), sentCommands);
+    }
+
+    /**
+     * Lets the model answer the first request with a question instead of commands, and the check with the given calls.
+     */
+    private void modelAsks(String question, String stopReason, String answerToCheck) throws Exception {
+        doAnswer(invocation -> {
+            List<AnthropicMessage> messages = invocation.getArgument(0);
+            sentMessages.add(List.copyOf(messages));
+            return sentMessages.size() == 1
+                    ? response("end_turn", "[{\"type\":\"text\",\"text\":\"" + question + "\"}]")
+                    : response(stopReason, answerToCheck);
+        }).when(apiClient).sendMessages(anyList(), anyList(), anyString(), any(), any());
+    }
+
+    @Test
+    public void questionWithoutCommandsIsReplacedByOneAboutTheExactCommands() throws Exception {
+        modelAsks("The hall light is off. Should I switch the lights on?", "tool_use", commandCalls("Hall_Light"));
+
+        assertEquals("The hall light is off. This would switch on Hall Light. Should I go ahead?",
+                command("Is the hall light on?"));
+
+        // a single device would normally be switched without a question, but the user has not agreed yet
+        assertEquals(List.of(), sentCommands);
+        modelSends(commandCalls("Hall_Light"));
+        command("Yes");
+        assertEquals(List.of("Hall_Light=ON"), sentCommands);
+    }
+
+    @Test
+    public void questionAboutTheDeviceIsKept() throws Exception {
+        modelAsks("Which light do you mean?", "end_turn", "[{\"type\":\"text\",\"text\":\"OK\"}]");
+
+        assertEquals("Which light do you mean?", command("Turn on the light"));
+
+        assertEquals(2, sentMessages.size());
+        assertEquals(List.of(), sentCommands);
+    }
+
+    @Test
+    public void questionIsKeptIfTheCheckFails() throws Exception {
+        doAnswer(invocation -> {
+            List<AnthropicMessage> messages = invocation.getArgument(0);
+            sentMessages.add(List.copyOf(messages));
+            if (sentMessages.size() > 1) {
+                throw new AnthropicApiException("Overloaded", 529, "Overloaded");
+            }
+            return response("end_turn", "[{\"type\":\"text\",\"text\":\"Which light do you mean?\"}]");
+        }).when(apiClient).sendMessages(anyList(), anyList(), anyString(), any(), any());
+
+        assertEquals("Which light do you mean?", command("Turn on the light"));
     }
 
     @Test

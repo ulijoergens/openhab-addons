@@ -14,11 +14,13 @@ package org.openhab.binding.anthropic.internal.hli;
 
 import static org.openhab.binding.anthropic.internal.AnthropicBindingConstants.*;
 
+import java.text.BreakIterator;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -92,11 +94,20 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             You have tools available to interact with the smart home. Use them when appropriate.
             If the request cannot be fulfilled by any tool, or it is a general question, answer directly.
             After using tools, reply with a short natural language answer.
-            If sending commands completes the request, write that answer as text before the tool calls of the same response,
-            worded as already done, for example "The hall light is on.". It is used only if all commands were sent.
-            Write no text with the tool calls if you need their results, or have more to do or to say afterwards.
+            To command devices, send all commands at once without asking first. If the user has to confirm them, they
+            are held back and the user is asked. Ask the user only which device is meant, never whether to go ahead.
             States mentioned earlier in the conversation may have changed since: before stating the current state             of a device, read it again with a tool instead of repeating an earlier answer.
             """;
+    /**
+     * Sent when the model answers with a question although no commands were held back. If it asked whether to go ahead,
+     * the user's "yes" must refer to known commands.
+     */
+    private static final String COMMANDS_FOR_QUESTION = """
+            (Automatic check, not from the user: if your question asks whether to send commands, call the tools with
+            exactly these commands now. They will not be executed, but held back until the user agrees.
+            Otherwise reply only: OK)""";
+    static final String HELD_BACK = "Not executed: confirmation needed";
+    private static final String KEY_CONFIRM = "hli.confirm.";
     /** The core tool that sends commands; it is not exported as a constant. */
     static final String SEND_COMMAND_TOOL = "item-send-command";
     private static final Set<String> COMMAND_TOOLS = Set.of(SEND_COMMAND_TOOL, ItemScheduleCommandLLMTool.ID);
@@ -238,7 +249,12 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         }
 
         CommandGuard guard = new CommandGuard(conversation.getId(), requestCounter.incrementAndGet(),
-                config.confirmMultipleDevices, config.blockUnlocking);
+                config.confirmMultipleDevices, config.blockUnlocking,
+                !conversation.getLastMessage().content().trim().endsWith("?"));
+        boolean canCommand = tools.stream().anyMatch(t -> COMMAND_TOOLS.contains(t.getUID()));
+        boolean onlyCommands = true;
+        // the answer that ended with a question, while the model is asked for the commands behind it
+        String question = null;
         for (int turn = 1; turn <= maxTurns; turn++) {
             long remainingSeconds = TimeUnit.NANOSECONDS.toSeconds(deadline - System.nanoTime());
             if (remainingSeconds < 1) {
@@ -251,6 +267,10 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                         settings.withMaxTimeout((int) Math.min(remainingSeconds, Integer.MAX_VALUE)));
                 anthropicHandler.reportRequestResult(null);
             } catch (AnthropicApiException e) {
+                if (question != null) {
+                    logger.debug("Could not check the question for commands: {}", e.getMessage());
+                    return finish(conversation, unstored, question, locale);
+                }
                 throw requestFailed(anthropicHandler, locale, e);
             }
             List<JsonObject> content = response.contentOrEmpty();
@@ -260,17 +280,33 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             addThinking(conversation, content, locale);
 
             if (AnthropicResponse.STOP_TOOL_USE.equals(stopReason)) {
-                List<AnthropicContentBlock> results = runTools(conversation, content, tools, guard, locale);
-                String confirmation = commandConfirmation(response, results);
-                if (confirmation != null) {
-                    // saves a model turn, which would only repeat this answer
-                    finish(conversation, unstored, confirmation, locale);
-                    return confirmation;
-                }
+                List<AnthropicContentBlock> results = runTools(conversation, content, tools, guard, question != null,
+                        locale);
                 messages.add(AnthropicMessage.of(AnthropicMessage.ROLE_USER, results));
+                // a scheduled command needs its time in the question, and a refused one its reason
+                boolean onlySends = content.stream().filter(
+                        b -> AnthropicContentBlock.TYPE_TOOL_USE.equals(AnthropicResponse.stringField(b, "type")))
+                        .allMatch(b -> AnthropicMessageMapper.toolName(SEND_COMMAND_TOOL)
+                                .equals(AnthropicResponse.stringField(b, "name")));
+                onlyCommands &= onlySends;
+                Map<String, String> held = guard.held();
+                if (!held.isEmpty() && (onlyCommands || question != null)) {
+                    boolean allHeld = onlySends && results.stream().allMatch(
+                            r -> String.valueOf(r.content()).startsWith(AnthropicToolResult.ERROR_PREFIX + HELD_BACK));
+                    if (allHeld) {
+                        // openHAB asks itself: faster than another model turn, and about exactly the held back commands
+                        String lead = question != null ? withoutLastQuestion(question, locale) : "";
+                        return finish(conversation, unstored, (lead + " " + confirmationQuestion(held, locale)).trim(),
+                                locale);
+                    } else if (question != null) {
+                        return finish(conversation, unstored, question, locale);
+                    }
+                }
             } else if (AnthropicResponse.STOP_PAUSE_TURN.equals(stopReason)) {
                 // the API paused a long turn; sending the conversation again lets the model continue it
                 continue;
+            } else if (question != null) {
+                return finish(conversation, unstored, question, locale);
             } else {
                 String text = response.getText();
                 if (AnthropicResponse.STOP_REFUSAL.equals(stopReason) && (text == null || text.isBlank())) {
@@ -282,36 +318,91 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                 if (AnthropicResponse.STOP_MAX_TOKENS.equals(stopReason)) {
                     logger.debug("Response was cut off at the maximum number of tokens");
                 }
-                finish(conversation, unstored, text, locale);
-                return text;
+                if (config.confirmMultipleDevices && canCommand && turn < maxTurns && guard.held().isEmpty()
+                        && AnthropicResponse.STOP_END_TURN.equals(stopReason) && text.trim().endsWith("?")) {
+                    question = text;
+                    messages.add(AnthropicMessage.of(AnthropicMessage.ROLE_USER,
+                            List.of(AnthropicContentBlock.text(COMMANDS_FOR_QUESTION))));
+                    continue;
+                }
+                return finish(conversation, unstored, text, locale);
             }
+        }
+        if (question != null) {
+            return finish(conversation, unstored, question, locale);
         }
         logger.warn("Cannot interpret: model turn limit exceeded (max {} turns)", maxTurns);
         throw technicalProblem(locale, null);
     }
 
-    /**
-     * Returns the answer the model already gave along with its commands, if the response holds nothing but commands
-     * and all of them were sent. Otherwise returns null: the model then needs another turn to see the results.
-     */
-    private @Nullable String commandConfirmation(AnthropicResponse response, List<AnthropicContentBlock> results) {
-        String commandTool = AnthropicMessageMapper.toolName(SEND_COMMAND_TOOL);
-        boolean onlyCommands = response.contentOrEmpty().stream()
-                .filter(b -> AnthropicContentBlock.TYPE_TOOL_USE.equals(AnthropicResponse.stringField(b, "type")))
-                .allMatch(b -> commandTool.equals(AnthropicResponse.stringField(b, "name")));
-        if (!onlyCommands || results.isEmpty() || results.stream().anyMatch(r -> Boolean.TRUE.equals(r.isError()))) {
-            return null;
-        }
-        String text = response.getText();
-        return text == null || text.isBlank() ? null : text.trim();
-    }
-
-    private void finish(Conversation conversation, boolean unstored, String answer, Locale locale)
+    private String finish(Conversation conversation, boolean unstored, String answer, Locale locale)
             throws InterpretationException {
         addMessage(conversation, ConversationRole.OPENHAB, answer, locale);
         if (unstored) {
             memory.remember(conversation.getMessages());
         }
+        return answer;
+    }
+
+    private static boolean isCommandTool(String name) {
+        return COMMAND_TOOLS.stream().anyMatch(uid -> AnthropicMessageMapper.toolName(uid).equals(name));
+    }
+
+    /**
+     * Asks whether to send the held back commands, naming a single device or the number of devices.
+     *
+     * @param held the held back commands by device
+     */
+    private String confirmationQuestion(Map<String, String> held, Locale locale) {
+        Set<String> commands = Set.copyOf(held.values());
+        String command = commands.size() == 1 ? commands.iterator().next() : "";
+        String action = switch (command) {
+            case "ON" -> "on";
+            case "OFF" -> "off";
+            default -> "other";
+        };
+        String device = held.keySet().iterator().next();
+        String key;
+        String defaultText;
+        String argument;
+        if (held.size() == 1) {
+            Item item = itemRegistry.get(device);
+            String label = item != null ? item.getLabel() : null;
+            argument = label != null && !label.isBlank() ? label : device.replace('_', ' ');
+            key = action + ".one";
+            defaultText = switch (action) {
+                case "on" -> "This would switch on {0}. Should I go ahead?";
+                case "off" -> "This would switch off {0}. Should I go ahead?";
+                default -> "This would change {0}. Should I go ahead?";
+            };
+        } else {
+            argument = String.valueOf(held.size());
+            boolean lights = held.keySet().stream().allMatch(name -> {
+                Item item = itemRegistry.get(name);
+                return item != null && accessPolicy.isLight(item);
+            });
+            key = action + (lights ? ".lights" : ".devices");
+            String kind = lights ? "lights" : "devices";
+            defaultText = switch (action) {
+                case "on" -> "This would switch on {0} " + kind + ". Should I go ahead?";
+                case "off" -> "This would switch off {0} " + kind + ". Should I go ahead?";
+                default -> "This would change {0} " + kind + ". Should I go ahead?";
+            };
+        }
+        String text = i18nProvider.getText(bundle, KEY_CONFIRM + key, defaultText, locale, argument);
+        return text != null ? text : defaultText.replace("{0}", argument);
+    }
+
+    /**
+     * Returns the answer without the question at its end, so that what it reports is not lost.
+     */
+    private static String withoutLastQuestion(String answer, Locale locale) {
+        BreakIterator sentences = BreakIterator.getSentenceInstance(locale);
+        String text = answer.trim();
+        sentences.setText(text);
+        sentences.last();
+        int start = sentences.previous();
+        return start == BreakIterator.DONE ? "" : text.substring(0, start).trim();
     }
 
     /**
@@ -334,9 +425,10 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
      * {@code tool_result} blocks to send back in a single user message.
      */
     private List<AnthropicContentBlock> runTools(Conversation conversation, List<JsonObject> content,
-            Collection<LLMTool> tools, CommandGuard guard, Locale locale) throws InterpretationException {
+            Collection<LLMTool> tools, CommandGuard guard, boolean holdAll, Locale locale)
+            throws InterpretationException {
         List<AnthropicContentBlock> results = new ArrayList<>();
-        String heldBack = guard.check(content);
+        String heldBack = guard.check(content, holdAll);
         for (JsonObject block : content) {
             if (!AnthropicContentBlock.TYPE_TOOL_USE.equals(AnthropicResponse.stringField(block, "type"))) {
                 continue;
@@ -401,9 +493,15 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         private final long request;
         private final boolean enabled;
         private final boolean blockUnlocking;
+        private final boolean mayConfirm;
         private final Set<String> controlledDevices = new LinkedHashSet<>();
+        private final Map<String, String> held = new LinkedHashMap<>();
 
-        CommandGuard(String conversationId, long request, boolean enabled, boolean blockUnlocking) {
+        /**
+         * @param mayConfirm whether the user's request can be a confirmation; a question is none
+         */
+        CommandGuard(String conversationId, long request, boolean enabled, boolean blockUnlocking, boolean mayConfirm) {
+            this.mayConfirm = mayConfirm;
             this.conversationId = conversationId;
             this.request = request;
             this.enabled = enabled;
@@ -411,12 +509,22 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         }
 
         /**
+         * @return the devices of the commands last held back in this request, with their commands
+         */
+        Map<String, String> held() {
+            return held;
+        }
+
+        /**
          * Checks the command calls of a response.
          *
+         * @param holdAll whether to hold back every command, even to a single or an already confirmed device
          * @return null if they may be sent, otherwise the tool result that tells the model to ask the user
          */
         @Nullable
-        String check(List<JsonObject> content) {
+        String check(List<JsonObject> content, boolean holdAll) {
+            held.clear();
+            Map<String, String> requested = new LinkedHashMap<>();
             Set<String> commands = new LinkedHashSet<>();
             Set<String> devices = new LinkedHashSet<>(controlledDevices);
             for (JsonObject block : content) {
@@ -424,7 +532,7 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                     continue;
                 }
                 String name = AnthropicResponse.stringField(block, "name");
-                if (COMMAND_TOOLS.stream().noneMatch(uid -> AnthropicMessageMapper.toolName(uid).equals(name))) {
+                if (!isCommandTool(name)) {
                     continue;
                 }
                 Map<String, Object> params = toParams(block.get("input"));
@@ -435,19 +543,21 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                 String command = command(params);
                 commands.add(itemName + "=" + command);
                 devices.addAll(devices(itemName));
+                devices(itemName).forEach(device -> requested.put(device, command));
             }
-            if (commands.isEmpty() || !enabled || devices.size() <= 1
-                    || confirmation.confirm(conversationId, commands, request)) {
+            if (commands.isEmpty() || !holdAll && (!enabled || devices.size() <= 1
+                    || mayConfirm && confirmation.confirm(conversationId, commands, request))) {
                 controlledDevices.addAll(devices);
                 return null;
             }
             confirmation.hold(conversationId, commands, request);
+            held.putAll(requested);
             List<String> newDevices = devices.stream().filter(d -> !controlledDevices.contains(d)).toList();
             String listed = String.join(", ", newDevices.subList(0, Math.min(newDevices.size(), MAX_LISTED_DEVICES)))
                     + (newDevices.size() > MAX_LISTED_DEVICES
                             ? " and " + (newDevices.size() - MAX_LISTED_DEVICES) + " more"
                             : "");
-            return "Not executed: confirmation needed, because this would control " + newDevices.size() + " devices"
+            return HELD_BACK + ", because this would control " + newDevices.size() + " devices"
                     + (controlledDevices.isEmpty() ? "" : " in addition to the ones already controlled") + ": " + listed
                     + ". Ask the user whether to go ahead, naming the devices or their number. "
                     + "If they agree, make exactly the same tool calls again.";
