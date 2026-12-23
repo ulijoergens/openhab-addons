@@ -14,7 +14,10 @@ It is not an official openHAB add-on or guide.
 - **Privacy mode**, a switch in openHAB: the wake word is off and the microphone is stopped, so no audio is captured.
   Push-to-talk keeps working.
 - **Push-to-talk**: hold the board's BOOT button while speaking.
-- **Answers** play on any openHAB audio sink at a fixed volume; the speaker's previous volume is restored afterwards.
+- **Feedback that the question arrived**: the board's LED pulses, a short chime plays on the answer speaker and one Hue light flickers.
+  LED: steady while listening, pulsing once the question is received, off when the answer starts, fast flashing on an error.
+- **Answers** play on a Sonos speaker at a fixed volume.
+  Music that was playing is paused for the chime and the answer and then faded back in; a silent speaker stays silent, with its old volume.
 
 ## Hardware
 
@@ -64,25 +67,46 @@ Link these example Items:
 | `VoiceSatellite_Privacy`    | Switch | privacy        |
 | `VoiceSatellite_PushToTalk` | Switch | push_to_talk   |
 | `VoiceSatellite_State`      | String | voiceAssistant |
+| `VoiceSatellite_Thinking`   | Switch | thinking       |
 
-`VoiceSatellite_State` shows IDLE, LISTENING, PROCESSING or RESPONDING.
+With the rule below, `VoiceSatellite_State` only shows LISTENING and IDLE.
+
+For the feedback and music handling, the rule also uses:
+
+- `VoiceSatellite_AckSound` and `VoiceSatellite_AckLight`: Switch Items without a channel that turn the chime and the light flicker off; they count as on when they have no value.
+- `Light_Alert`: String Item linked to the `alert` channel of a Hue light.
+- `Speaker_State`, `Speaker_Control`, `Speaker_Volume`, `Speaker_Track_URI`, `Speaker_Transport_URI`: Items linked to the Sonos Thing's state, control, volume, currenttrackuri and currenttransporturi channels.
+- A short chime (under one second, WAV or MP3) in `conf/sounds`, for example `voice-ack.wav`.
 
 ### 3. Dialog rule
 
 The ESPHome binding starts a voice dialog by itself only when the device has its own speaker (a media player).
 This board has none, so a rule keeps a "listen and answer" session waiting on the board's microphone and sends the answer to another speaker.
-With a speaker on the board, leave the rule out.
+The same rule plays the chime, flickers the light and takes care of music on the speaker.
 
 Create a UI rule `voiceSatelliteDialog` with:
 
-- **Triggers**: system start level 100; Item `VoiceSatellite_State` received update `IDLE`; time cron `20 * * * * ? *` (repairs a lost session).
+- **Triggers**:
+  - system start level 100
+  - Item `VoiceSatellite_State` received update `IDLE`
+  - time cron `20 * * * * ? *` (repairs a lost session)
+  - Item `VoiceSatellite_State` changed from `LISTENING` to `IDLE` (question received)
+  - Item `Speaker_Control` received a command
+  - Item `Speaker_Volume` received a command
 - **Action**: script, type Groovy, with the content of [openhab/voiceSatelliteDialog.groovy](openhab/voiceSatelliteDialog.groovy).
-  Set `SINK` to your speaker's sink ID (`GET /rest/audio/sinks`) and `VOLUME` to the answer volume.
+  Set `SINK` to your speaker's sink ID (`GET /rest/audio/sinks`), the volumes and the chime file.
+  Music Assistant is optional; leave `MA.stream` empty if you don't use it.
 
-openHAB 5.3 has no volume setting for dialog answers, so the script wraps the sink: it sets the answer volume, plays, and restores the previous volume, as openHAB does for sounds played with a volume.
-The script is Groovy because openHAB calls the wrapper from other threads, which the JavaScript engine does not handle safely.
+Notes on the script:
 
-After changing `SINK` or `VOLUME`, stop the waiting session once, then run the rule:
+- openHAB 5.3 has no volume setting for dialog answers, so the script wraps the sink and sets and restores the volume itself.
+- Two sounds in quick succession can make the Sonos binding start the music queue afterwards, because its idea of the previous state lags behind.
+  The script therefore waits until the speaker has been silent for one second after the chime, and pauses music that starts by itself.
+- If you stop the music or change the volume while an answer plays, that wins and is not undone.
+- The script is written for Sonos; other speakers need their own Items in the `Speaker` class.
+- It is Groovy because openHAB calls the wrapper from other threads, which the JavaScript engine does not handle safely.
+
+After changing `SINK` or a volume, stop the waiting session once, then run the rule:
 `POST /rest/voice/dialog/stop?sourceId=esphome:device:voice-satellite:source:voice_assistant` with `Content-Type: text/plain`.
 
 ### 4. Voice settings
@@ -116,6 +140,8 @@ Two safeguards are recommended:
 
 - Okay Nabu: 10 of 10 detected at 50 cm and 10 of 10 at 2 m, in a quiet room, with no false detection in 4.5 hours of a quiet night.
 - "Hey openHAB" with a question, and push-to-talk: working end to end; about 5 seconds from the end of speech to the answer, most of it Whisper.
+- Feedback: chime and light flicker seen working in a real test; the LED patterns are flashed but not yet confirmed by eye.
+  The music handling passed 14 simulated cases and was tested on a stopped speaker; with real music playing, and with Music Assistant, it is not tested yet.
 - Not measured yet: Hey openHAB at the 0.90 cutoff, background noise or music, false alarms with people talking.
 
 ## Known issues
@@ -123,3 +149,5 @@ Two safeguards are recommended:
 - If the board restarts while a session waits, openHAB may say "Sorry, I didn't understand you".
   The voice setting `speakRecognitionErrors` controls this.
 - `micro_wake_word` stops after each detection, so the firmware restarts it after every dialog and after push-to-talk.
+- With a dialog started by the rule, the board only receives "run started", "listening" and "run ended": no speech-end or answer-start events.
+  The firmware therefore treats "run ended" as "question received", and the rule switches the LED off when the answer starts.

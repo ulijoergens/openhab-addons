@@ -6,8 +6,8 @@
 # - "Wake word" select: Hey openHAB (default), Hey Jarvis, Hey Mycroft, Alexa, Okay Nabu.
 # - "Privacy" switch: wake word off, microphone stopped; only push-to-talk works.
 # - Push-to-talk: hold the BOOT button (GPIO0) while speaking.
-# - On-board LED (GPIO2): steady = listening, pulsing = question received and
-#   being answered, fast flashing = error.
+# - On-board LED (GPIO2): steady = listening, pulsing = question received,
+#   off = answer starts, fast flashing = error. "Thinking" is also a switch in openHAB.
 #
 # Models: put hey_openhab, hey_jarvis, hey_mycroft and alexa (.json + .tflite)
 # into models/ next to this file (see README.md). okay_nabu is downloaded by ESPHome.
@@ -107,25 +107,29 @@ voice_assistant:
     gain_factor: 4
   noise_suppression_level: 2
   auto_gain: 31dBFS
+  # LED: steady = listening, pulsing = question received, off = answer starts, fast flashing = error.
+  # With a dialog started by a rule, the binding only sends "run started", "listening" and "run ended",
+  # so on_end means "question received". openHAB switches "Thinking" off when the answer starts.
   on_listening:
+    - switch.turn_off: thinking
     - light.turn_on:
         id: status_led
         brightness: 100%
         effect: none
   on_stt_vad_end:
-    - script.execute: show_thinking
-  on_tts_start:
-    - light.turn_off: status_led
+    - switch.turn_on: thinking
   on_stt_end:
     - logger.log:
         format: "Heard: %s"
         args: [x.c_str()]
   on_end:
-    - light.turn_off: status_led
+    - switch.turn_on: thinking
     - script.execute: resume_wake_word
   on_error:
+    - switch.turn_off: thinking
     - light.turn_on:
         id: status_led
+        brightness: 100%
         effect: Error
     - logger.log:
         level: WARN
@@ -136,12 +140,12 @@ voice_assistant:
     - script.execute: resume_wake_word
 
 script:
-  # The question was received: pulse the LED until the answer starts
-  - id: show_thinking
+  # Stop pulsing if openHAB never answers
+  - id: thinking_timeout
+    mode: restart
     then:
-      - light.turn_on:
-          id: status_led
-          effect: Thinking
+      - delay: 30s
+      - switch.turn_off: thinking
   # Exactly one model is enabled: the one chosen in the "Wake word" select
   - id: apply_wake_word
     then:
@@ -196,6 +200,22 @@ switch:
       - voice_assistant.stop # also end a dialog that is still listening
     on_turn_off:
       - script.execute: resume_wake_word
+  # On = question received, waiting for the answer
+  - platform: template
+    id: thinking
+    name: Thinking
+    icon: mdi:thought-bubble
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - light.turn_on:
+          id: status_led
+          brightness: 100%
+          effect: Thinking
+      - script.execute: thinking_timeout
+    on_turn_off:
+      - script.stop: thinking_timeout
+      - light.turn_off: status_led
 
 binary_sensor:
   - platform: gpio
@@ -223,10 +243,6 @@ binary_sensor:
                 format: "openHAB is not ready, ignoring push-to-talk"
     on_release:
       - voice_assistant.stop
-      - if:
-          condition: voice_assistant.is_running
-          then:
-            - script.execute: show_thinking
       - delay: 500ms
       - script.execute: resume_wake_word
 
