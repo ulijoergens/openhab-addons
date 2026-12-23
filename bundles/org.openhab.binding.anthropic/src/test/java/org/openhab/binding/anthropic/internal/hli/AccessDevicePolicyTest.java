@@ -56,7 +56,7 @@ public class AccessDevicePolicyTest {
 
     @Test
     public void lightsAndCamerasNamedAfterADoorAreAllowed() {
-        register(new SwitchItem("Door_OnOff_Only"), "Door", "Lightbulb");
+        register(new SwitchItem("Door_Plain_Light"), "Door", "Lightbulb");
         register(new ColorItem("Door_Color"), "Door");
         register(new SwitchItem("Dining_Door_Spot_1"), "Dining door spot");
         GroupItem camera = register(new GroupItem("Cam_Frontdoor"), "Front door camera", "Camera");
@@ -64,11 +64,18 @@ public class AccessDevicePolicyTest {
         recordings.addGroupName(camera.getName());
         register(new SwitchItem("Dishwasher_Door_Signal"), "Door signal");
 
-        assertNull(policy.refusal("Door_OnOff_Only", "ON"));
+        assertNull(policy.refusal("Door_Plain_Light", "ON"));
         assertNull(policy.refusal("Door_Color", "ON"));
         assertNull(policy.refusal("Dining_Door_Spot_1", "ON"));
         assertNull(policy.refusal("Cam_Frontdoor_Recordings", "ON"));
         assertNull(policy.refusal("Dishwasher_Door_Signal", "OFF"));
+
+        GroupItem lamp = register(new GroupItem("Door"), "Door", "Equipment");
+        SwitchItem onOff = register(new SwitchItem("Door_OnOff_Only"), "On/Off Only");
+        lamp.addMember(onOff);
+        lamp.addMember(register(new ColorItem("Door_Color_Lamp"), "Color"));
+        onOff.addGroupName("Door");
+        assertNull(policy.refusal("Door_OnOff_Only", "ON"));
     }
 
     @Test

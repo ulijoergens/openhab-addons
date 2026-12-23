@@ -96,7 +96,21 @@ class AccessDevicePolicy {
 
     boolean isAccessDevice(Item item) {
         return !EXCLUDED_TYPES.contains(item.getType()) && !hasTagOrWord(item, EXCLUDED_TAGS, EXCLUDED_WORDS)
-                && hasTagOrWord(item, ACCESS_TAGS, ACCESS_WORDS);
+                && !isPartOfLight(item) && hasTagOrWord(item, ACCESS_TAGS, ACCESS_WORDS);
+    }
+
+    /**
+     * Returns whether the Item belongs to an equipment group that also holds a color or dimmer channel, such as a
+     * lamp that is named "Door" but has no light tag.
+     */
+    private boolean isPartOfLight(Item item) {
+        for (String groupName : item.getGroupNames()) {
+            if (itemRegistry.get(groupName) instanceof GroupItem group && group.getMembers().stream()
+                    .anyMatch(member -> "Color".equals(member.getType()) || "Dimmer".equals(member.getType()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean hasTagOrWord(Item item, Set<String> tags, Set<String> words) {
