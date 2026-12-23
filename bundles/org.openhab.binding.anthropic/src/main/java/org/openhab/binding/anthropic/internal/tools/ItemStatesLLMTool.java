@@ -175,7 +175,7 @@ public class ItemStatesLLMTool implements LLMTool {
      * Strips a qualifier such as "Location." that models sometimes copy from the item list in the system prompt,
      * like the core item tools do.
      */
-    static String itemName(String name) {
+    public static String itemName(String name) {
         String trimmed = name.trim();
         int lastDot = trimmed.lastIndexOf('.');
         return lastDot != -1 ? trimmed.substring(lastDot + 1) : trimmed;

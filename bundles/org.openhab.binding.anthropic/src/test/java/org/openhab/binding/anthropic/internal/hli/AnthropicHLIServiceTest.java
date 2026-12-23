@@ -43,6 +43,9 @@ import org.openhab.binding.anthropic.internal.api.dto.AnthropicContentBlock;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicMessage;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicResponse;
 import org.openhab.core.i18n.TranslationProvider;
+import org.openhab.core.items.GroupItem;
+import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.voice.text.InterpretationException;
@@ -76,6 +79,8 @@ public class AnthropicHLIServiceTest {
 
     private final MutableClock clock = new MutableClock();
     private final AnthropicConfiguration config = new AnthropicConfiguration();
+    private final ItemRegistry itemRegistry = typedMock(ItemRegistry.class);
+    private final List<String> sentCommands = new ArrayList<>();
 
     private static class MutableClock extends Clock {
         private Instant now = Instant.parse("2026-12-22T16:00:00Z");
@@ -127,7 +132,7 @@ public class AnthropicHLIServiceTest {
         when(thing.getLabel()).thenReturn("Claude");
         when(handler.getThing()).thenReturn(thing);
 
-        service = new AnthropicHLIService(handler, i18n, context.getBundle(), clock);
+        service = new AnthropicHLIService(handler, i18n, itemRegistry, context.getBundle(), clock);
     }
 
     private LLMTool stateTool() {
@@ -429,5 +434,157 @@ public class AnthropicHLIServiceTest {
         List<String> sent = texts(sentMessages.getLast());
         assertEquals(2 * ConversationMemory.MAX_EXCHANGES + 1, sent.size());
         assertEquals("user: Request 1", sent.getFirst());
+    }
+
+    private LLMTool commandTool() {
+        return new LLMTool() {
+            @Override
+            public String getUID() {
+                return AnthropicHLIService.SEND_COMMAND_TOOL;
+            }
+
+            @Override
+            public String getLabel(@Nullable Locale locale) {
+                return getUID();
+            }
+
+            @Override
+            public String getShortDescription(@Nullable Locale locale) {
+                return "Sends a command";
+            }
+
+            @Override
+            public String getDescription(@Nullable Locale locale) {
+                return "Sends a command to an item.";
+            }
+
+            @Override
+            public List<LLMToolParam> getParamDescriptions(@Nullable Locale locale) {
+                return List.of();
+            }
+
+            @Override
+            public String call(Map<String, Object> params, @Nullable Locale locale) {
+                sentCommands.add(params.get("itemName") + "=" + params.get("command"));
+                return "Sent";
+            }
+        };
+    }
+
+    private static String commandCalls(String... itemNames) {
+        List<String> blocks = new ArrayList<>();
+        for (String itemName : itemNames) {
+            blocks.add("{\"type\":\"tool_use\",\"id\":\"toolu_" + itemName
+                    + "\",\"name\":\"item-send-command\",\"input\":{\"itemName\":\"" + itemName
+                    + "\",\"command\":\"ON\"}}");
+        }
+        return "[" + String.join(",", blocks) + "]";
+    }
+
+    /**
+     * Lets the model answer each request with the given tool calls, then with a text.
+     */
+    private void modelSends(String toolCalls) throws Exception {
+        doAnswer(invocation -> {
+            List<AnthropicMessage> messages = invocation.getArgument(0);
+            sentMessages.add(List.copyOf(messages));
+            AnthropicMessage last = messages.getLast();
+            boolean toolResults = last.content().stream()
+                    .anyMatch(b -> b instanceof AnthropicContentBlock c && "tool_result".equals(c.type()));
+            return toolResults ? response("end_turn", "[{\"type\":\"text\",\"text\":\"OK\"}]")
+                    : response("tool_use", toolCalls);
+        }).when(apiClient).sendMessages(anyList(), anyList(), anyString(), any(), any());
+    }
+
+    private String command(String text) throws Exception {
+        Conversation conversation = new Conversation("");
+        conversation.addMessage(ConversationRole.USER, text);
+        return service.interpret(Locale.ENGLISH,
+                new InterpreterContext(conversation, List.of(commandTool()), null, "You control a smart home."));
+    }
+
+    private static String lastToolResult(List<AnthropicMessage> messages) {
+        for (Object block : messages.getLast().content()) {
+            if (block instanceof AnthropicContentBlock contentBlock && "tool_result".equals(contentBlock.type())) {
+                return String.valueOf(contentBlock.content());
+            }
+        }
+        return "";
+    }
+
+    @Test
+    public void commandToOneDeviceIsSentRightAway() throws Exception {
+        modelSends(commandCalls("Hall_Light"));
+
+        command("Turn on the hall light");
+
+        assertEquals(List.of("Hall_Light=ON"), sentCommands);
+    }
+
+    @Test
+    public void commandsToSeveralDevicesWaitForConfirmation() throws Exception {
+        modelSends(commandCalls("Hall_Light", "Kitchen_Light"));
+
+        command("Turn on the hall and kitchen lights");
+
+        assertEquals(List.of(), sentCommands);
+        assertTrue(lastToolResult(sentMessages.get(1)).contains("confirmation needed"));
+        assertTrue(lastToolResult(sentMessages.get(1)).contains("2 devices: Hall_Light, Kitchen_Light"));
+
+        command("Yes");
+
+        assertEquals(List.of("Hall_Light=ON", "Kitchen_Light=ON"), sentCommands);
+    }
+
+    @Test
+    public void commandToAGroupCountsItsDevices() throws Exception {
+        GroupItem lights = new GroupItem("Lights");
+        for (int i = 1; i <= 35; i++) {
+            lights.addMember(new SwitchItem("Light_" + i));
+        }
+        when(itemRegistry.get("Lights")).thenReturn(lights);
+        modelSends(commandCalls("Lights"));
+
+        command("Turn the whole light on");
+
+        assertEquals(List.of(), sentCommands);
+        assertTrue(lastToolResult(sentMessages.get(1)).contains("35 devices"));
+        assertTrue(lastToolResult(sentMessages.get(1)).contains("and 25 more"));
+    }
+
+    @Test
+    public void modelCannotConfirmItsOwnCommands() throws Exception {
+        // the model repeats the held back calls within the same request instead of asking
+        doAnswer(invocation -> {
+            List<AnthropicMessage> messages = invocation.getArgument(0);
+            sentMessages.add(List.copyOf(messages));
+            return sentMessages.size() < 3 ? response("tool_use", commandCalls("Hall_Light", "Kitchen_Light"))
+                    : response("end_turn", "[{\"type\":\"text\",\"text\":\"OK\"}]");
+        }).when(apiClient).sendMessages(anyList(), anyList(), anyString(), any(), any());
+
+        command("Turn on the hall and kitchen lights");
+
+        assertEquals(List.of(), sentCommands);
+    }
+
+    @Test
+    public void confirmationExpires() throws Exception {
+        modelSends(commandCalls("Hall_Light", "Kitchen_Light"));
+
+        command("Turn on the hall and kitchen lights");
+        clock.advance(CommandConfirmation.EXPIRY.plusSeconds(1));
+        command("Yes");
+
+        assertEquals(List.of(), sentCommands);
+    }
+
+    @Test
+    public void confirmationCanBeDisabled() throws Exception {
+        config.confirmMultipleDevices = false;
+        modelSends(commandCalls("Hall_Light", "Kitchen_Light"));
+
+        command("Turn on the hall and kitchen lights");
+
+        assertEquals(List.of("Hall_Light=ON", "Kitchen_Light=ON"), sentCommands);
     }
 }

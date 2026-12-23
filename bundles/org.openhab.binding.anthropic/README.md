@@ -21,18 +21,19 @@ Things must be added manually.
 
 The `account` Thing requires an API key, which can be created in the [Claude Console](https://platform.claude.com/settings/keys).
 
-| Name                  | Type    | Description                                                                                                                                   | Default         | Required | Advanced |
-|-----------------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------|-----------------|----------|----------|
-| apiKey                | text    | The API key to authenticate against the Anthropic API.                                                                                        | N/A             | yes      | no       |
-| model                 | text    | The model to use ([Models](https://platform.claude.com/docs/en/about-claude/models/overview), [Pricing](https://claude.com/pricing#api)).     | claude-opus-5-5 | no       | no       |
-| effort                | text    | How much effort the model spends on thinking and on its answer (`low`, `medium`, `high`, `xhigh`, `max`). Empty uses the model's default.     | low             | no       | no       |
-| maxTokens             | integer | The maximum number of tokens to generate in a response, including thinking.                                                                   | 16000           | no       | yes      |
-| maxModelTurns         | integer | The maximum number of interaction turns with the model allowed in a single request to prevent infinite loops and excess resource usage.       | 10              | no       | yes      |
-| interpretationTimeout | integer | The maximum time in seconds for answering one request to the human language interpreter, including all model turns and tool calls.            | 60              | no       | yes      |
-| conversationMemory    | integer | How long in seconds earlier requests and answers are remembered for follow-ups, when the client names no conversation. 0 disables it.         | 120             | no       | yes      |
-| thinking              | boolean | Requests adaptive thinking with a summary of the model's reasoning. Disable it for older models without adaptive thinking, such as Haiku 4.5. | true            | no       | yes      |
-| refusalFallback       | boolean | When the model declines a request for safety reasons, lets the API retry it on a fallback model. Models that don't accept it are detected.    | true            | no       | yes      |
-| requestTimeout        | integer | Timeout in seconds for API requests.                                                                                                          | 60              | no       | yes      |
+| Name                   | Type    | Description                                                                                                                                   | Default         | Required | Advanced |
+|------------------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------|-----------------|----------|----------|
+| apiKey                 | text    | The API key to authenticate against the Anthropic API.                                                                                        | N/A             | yes      | no       |
+| model                  | text    | The model to use ([Models](https://platform.claude.com/docs/en/about-claude/models/overview), [Pricing](https://claude.com/pricing#api)).     | claude-opus-5-5 | no       | no       |
+| effort                 | text    | How much effort the model spends on thinking and on its answer (`low`, `medium`, `high`, `xhigh`, `max`). Empty uses the model's default.     | low             | no       | no       |
+| maxTokens              | integer | The maximum number of tokens to generate in a response, including thinking.                                                                   | 16000           | no       | yes      |
+| maxModelTurns          | integer | The maximum number of interaction turns with the model allowed in a single request to prevent infinite loops and excess resource usage.       | 10              | no       | yes      |
+| interpretationTimeout  | integer | The maximum time in seconds for answering one request to the human language interpreter, including all model turns and tool calls.            | 60              | no       | yes      |
+| conversationMemory     | integer | How long in seconds earlier requests and answers are remembered for follow-ups, when the client names no conversation. 0 disables it.         | 120             | no       | yes      |
+| confirmMultipleDevices | boolean | Asks before sending commands that would control more than one device in one request, counting every device of a group.                        | true            | no       | yes      |
+| thinking               | boolean | Requests adaptive thinking with a summary of the model's reasoning. Disable it for older models without adaptive thinking, such as Haiku 4.5. | true            | no       | yes      |
+| refusalFallback        | boolean | When the model declines a request for safety reasons, lets the API retry it on a fallback model. Models that don't accept it are detected.    | true            | no       | yes      |
+| requestTimeout         | integer | Timeout in seconds for API requests.                                                                                                          | 60              | no       | yes      |
 
 The model can be selected from the list of models available to the API key, or entered manually.
 For a voice assistant, a faster and cheaper model such as `claude-haiku-5-5` is a good choice; larger models handle complex requests better.
@@ -167,6 +168,11 @@ Clients that name a conversation, such as the Main UI chat, keep their history i
 Voice dialogs, Siri shortcuts and plain REST calls name none, so the interpreter remembers their last requests and answers itself, for the time set in `conversationMemory`.
 This lets a follow-up such as "switch it off again" or the answer to a question such as "Which car?" work.
 All clients without a conversation share this memory.
+
+With `confirmMultipleDevices`, the interpreter holds back commands that would control more than one device within one request, counting every device of a group, and lets Claude ask first.
+This protects against misheard voice commands, such as "the whole light" instead of "the hall light", switching many devices.
+The confirmation must come with the next request ("Yes") within 2 minutes; then Claude sends the same commands again.
+
 openHAB adds all Items the user can access to the system prompt, so with many Items each request is large.
 On large installations, consider a smaller model such as `claude-sonnet-5-5` or `claude-haiku-5-5` to reduce cost.
 

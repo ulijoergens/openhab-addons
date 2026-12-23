@@ -19,11 +19,13 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -38,7 +40,12 @@ import org.openhab.binding.anthropic.internal.api.dto.AnthropicContentBlock;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicMessage;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicResponse;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicTool;
+import org.openhab.binding.anthropic.internal.tools.ItemScheduleCommandLLMTool;
+import org.openhab.binding.anthropic.internal.tools.ItemStatesLLMTool;
 import org.openhab.core.i18n.TranslationProvider;
+import org.openhab.core.items.GroupItem;
+import org.openhab.core.items.Item;
+import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
@@ -86,23 +93,34 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             If the request cannot be fulfilled by any tool, or it is a general question, answer directly.
             After using tools, reply with a short natural language answer.
             """;
+    /** The core tool that sends commands; it is not exported as a constant. */
+    static final String SEND_COMMAND_TOOL = "item-send-command";
+    private static final Set<String> COMMAND_TOOLS = Set.of(SEND_COMMAND_TOOL, ItemScheduleCommandLLMTool.ID);
+    private static final int MAX_LISTED_DEVICES = 10;
 
     private final Logger logger = LoggerFactory.getLogger(AnthropicHLIService.class);
     private static final Gson GSON = new Gson();
     private final AnthropicHandler handler;
     private final TranslationProvider i18nProvider;
     private final Bundle bundle;
+    private final ItemRegistry itemRegistry;
     private final ConversationMemory memory;
+    private final CommandConfirmation confirmation;
+    private final AtomicLong requestCounter = new AtomicLong();
 
-    public AnthropicHLIService(AnthropicHandler handler, TranslationProvider i18nProvider, Bundle bundle) {
-        this(handler, i18nProvider, bundle, Clock.systemUTC());
+    public AnthropicHLIService(AnthropicHandler handler, TranslationProvider i18nProvider, ItemRegistry itemRegistry,
+            Bundle bundle) {
+        this(handler, i18nProvider, itemRegistry, bundle, Clock.systemUTC());
     }
 
-    AnthropicHLIService(AnthropicHandler handler, TranslationProvider i18nProvider, Bundle bundle, Clock clock) {
+    AnthropicHLIService(AnthropicHandler handler, TranslationProvider i18nProvider, ItemRegistry itemRegistry,
+            Bundle bundle, Clock clock) {
         this.handler = handler;
         this.i18nProvider = i18nProvider;
+        this.itemRegistry = itemRegistry;
         this.bundle = bundle;
         this.memory = new ConversationMemory(clock);
+        this.confirmation = new CommandConfirmation(clock);
     }
 
     @Override
@@ -213,6 +231,8 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             throw technicalProblem(locale, null);
         }
 
+        CommandGuard guard = new CommandGuard(conversation.getId(), requestCounter.incrementAndGet(),
+                config.confirmMultipleDevices);
         for (int turn = 1; turn <= maxTurns; turn++) {
             long remainingSeconds = TimeUnit.NANOSECONDS.toSeconds(deadline - System.nanoTime());
             if (remainingSeconds < 1) {
@@ -235,7 +255,7 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
 
             if (AnthropicResponse.STOP_TOOL_USE.equals(stopReason)) {
                 messages.add(AnthropicMessage.of(AnthropicMessage.ROLE_USER,
-                        runTools(conversation, content, tools, locale)));
+                        runTools(conversation, content, tools, guard, locale)));
             } else if (AnthropicResponse.STOP_PAUSE_TURN.equals(stopReason)) {
                 // the API paused a long turn; sending the conversation again lets the model continue it
                 continue;
@@ -281,8 +301,9 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
      * {@code tool_result} blocks to send back in a single user message.
      */
     private List<AnthropicContentBlock> runTools(Conversation conversation, List<JsonObject> content,
-            Collection<LLMTool> tools, Locale locale) throws InterpretationException {
+            Collection<LLMTool> tools, CommandGuard guard, Locale locale) throws InterpretationException {
         List<AnthropicContentBlock> results = new ArrayList<>();
+        String heldBack = guard.check(content);
         for (JsonObject block : content) {
             if (!AnthropicContentBlock.TYPE_TOOL_USE.equals(AnthropicResponse.stringField(block, "type"))) {
                 continue;
@@ -296,7 +317,9 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             AnthropicLLMToolCall call = new AnthropicLLMToolCall(tool != null ? tool.getUID() : name, params, id,
                     results.isEmpty() ? null : Boolean.TRUE);
             addMessage(conversation, ConversationRole.TOOL_CALL, call.toJson(), locale);
-            AnthropicToolResult result = execute(tool, name, params, locale);
+            AnthropicToolResult result = heldBack != null && tool != null && COMMAND_TOOLS.contains(tool.getUID())
+                    ? AnthropicToolResult.error(heldBack)
+                    : execute(tool, name, params, locale);
             addMessage(conversation, ConversationRole.TOOL_RETURN, result.content(), locale);
             results.add(AnthropicContentBlock.toolResult(id, result.content(), result.isError()));
         }
@@ -325,6 +348,75 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         Map<String, Object> params = GSON.fromJson(input, new TypeToken<Map<String, Object>>() {
         }.getType());
         return params != null ? params : new HashMap<>();
+    }
+
+    /**
+     * Holds back the commands of a response if, together with the commands already sent in the same request, they
+     * would control more than one device, until the user confirms them in a following request. Commands to a group
+     * count every device in it. This protects against misheard voice commands ("the whole light" instead of "the
+     * hall light") switching a whole house.
+     */
+    private class CommandGuard {
+        private final String conversationId;
+        private final long request;
+        private final boolean enabled;
+        private final Set<String> controlledDevices = new LinkedHashSet<>();
+
+        CommandGuard(String conversationId, long request, boolean enabled) {
+            this.conversationId = conversationId;
+            this.request = request;
+            this.enabled = enabled;
+        }
+
+        /**
+         * Checks the command calls of a response.
+         *
+         * @return null if they may be sent, otherwise the tool result that tells the model to ask the user
+         */
+        @Nullable
+        String check(List<JsonObject> content) {
+            Set<String> commands = new LinkedHashSet<>();
+            Set<String> devices = new LinkedHashSet<>(controlledDevices);
+            for (JsonObject block : content) {
+                if (!AnthropicContentBlock.TYPE_TOOL_USE.equals(AnthropicResponse.stringField(block, "type"))) {
+                    continue;
+                }
+                String name = AnthropicResponse.stringField(block, "name");
+                if (COMMAND_TOOLS.stream().noneMatch(uid -> AnthropicMessageMapper.toolName(uid).equals(name))) {
+                    continue;
+                }
+                Map<String, Object> params = toParams(block.get("input"));
+                String itemName = ItemStatesLLMTool.itemName(params.get("itemName") instanceof String s ? s : "");
+                String command = params.get("command") instanceof String s ? s.trim().toUpperCase(Locale.ROOT) : "";
+                commands.add(itemName + "=" + command);
+                devices.addAll(devices(itemName));
+            }
+            if (commands.isEmpty() || !enabled || devices.size() <= 1
+                    || confirmation.confirm(conversationId, commands, request)) {
+                controlledDevices.addAll(devices);
+                return null;
+            }
+            confirmation.hold(conversationId, commands, request);
+            List<String> newDevices = devices.stream().filter(d -> !controlledDevices.contains(d)).toList();
+            String listed = String.join(", ", newDevices.subList(0, Math.min(newDevices.size(), MAX_LISTED_DEVICES)))
+                    + (newDevices.size() > MAX_LISTED_DEVICES
+                            ? " and " + (newDevices.size() - MAX_LISTED_DEVICES) + " more"
+                            : "");
+            return "Not executed: confirmation needed, because this would control " + newDevices.size() + " devices"
+                    + (controlledDevices.isEmpty() ? "" : " in addition to the ones already controlled") + ": " + listed
+                    + ". Ask the user whether to go ahead, naming the devices or their number. "
+                    + "If they agree, make exactly the same tool calls again.";
+        }
+
+        private Set<String> devices(String itemName) {
+            Item item = itemRegistry.get(itemName);
+            if (item instanceof GroupItem group) {
+                Set<String> members = new LinkedHashSet<>();
+                group.getAllMembers().forEach(member -> members.add(member.getName()));
+                return members.isEmpty() ? Set.of(itemName) : members;
+            }
+            return Set.of(itemName);
+        }
     }
 
     private void addMessage(Conversation conversation, ConversationRole role, String content, Locale locale)
