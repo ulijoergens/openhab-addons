@@ -177,6 +177,7 @@ The confirmation must come with the next request ("Yes") within 2 minutes; then 
 With `blockUnlocking`, the interpreter refuses any command that could open or unlock a door, lock, gate or garage door, so that a misheard sentence such as "Hey, open up!" cannot let anybody in.
 Locking, closing and stopping such devices stay allowed.
 Devices are recognized by the door, lock and gate tags of the semantic model on the Item or its groups, or by words such as door, lock, gate or opener in the Item's name or label.
+Lights, cameras and appliance signals are left out, even when they are named after a door.
 A command to a group is refused if any of its members is such a device.
 To block an Item for all interpreters, set its voice permission to read-only in openHAB instead.
 

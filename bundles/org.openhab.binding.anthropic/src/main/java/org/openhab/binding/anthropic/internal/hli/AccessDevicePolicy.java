@@ -33,7 +33,8 @@ import org.openhab.core.items.ItemRegistry;
  * <p>
  * A device counts as an access device if it, or a group it belongs to, carries a door, lock or gate tag of the
  * semantic model, or if its own name or label contains such a word. The name check catches devices that are not in
- * the semantic model; it errs on the side of refusing.
+ * the semantic model; it errs on the side of refusing. Lights, cameras and appliance signals are left out, even when
+ * they are named after a door.
  *
  * @author Uli Jörgens - Initial contribution
  */
@@ -42,7 +43,12 @@ class AccessDevicePolicy {
     private static final Set<String> ACCESS_TAGS = Set.of("lock", "door", "frontdoor", "backdoor", "garagedoor",
             "sidedoor", "cellardoor", "innerdoor", "gate");
     private static final Set<String> ACCESS_WORDS = Set.of("lock", "locks", "locking", "unlock", "door", "gate", "nuki",
-            "opener", "doorlock", "frontdoor", "backdoor", "garagedoor", "doorbell", "dooropener");
+            "opener", "doorlock", "dooropener");
+    // lights, cameras and appliance signals named after a door are not access devices
+    private static final Set<String> EXCLUDED_TAGS = Set.of("light", "lightbulb", "lightstripe", "camera");
+    private static final Set<String> EXCLUDED_WORDS = Set.of("light", "lights", "lamp", "spot", "spots", "bulb", "cam",
+            "camera", "frigate", "signal");
+    private static final Set<String> EXCLUDED_TYPES = Set.of("Color", "Dimmer", "Image", "Player");
     private static final Set<String> CLOSING_COMMANDS = Set.of("DOWN", "CLOSE", "CLOSED", "LOCK", "STOP");
     private static final int MAX_GROUP_DEPTH = 10;
 
@@ -89,7 +95,8 @@ class AccessDevicePolicy {
     }
 
     boolean isAccessDevice(Item item) {
-        return hasTagOrWord(item, ACCESS_TAGS, ACCESS_WORDS);
+        return !EXCLUDED_TYPES.contains(item.getType()) && !hasTagOrWord(item, EXCLUDED_TAGS, EXCLUDED_WORDS)
+                && hasTagOrWord(item, ACCESS_TAGS, ACCESS_WORDS);
     }
 
     private boolean hasTagOrWord(Item item, Set<String> tags, Set<String> words) {

@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.openhab.core.items.GenericItem;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.library.items.ColorItem;
 import org.openhab.core.library.items.RollershutterItem;
 import org.openhab.core.library.items.SwitchItem;
 
@@ -51,6 +52,23 @@ public class AccessDevicePolicyTest {
         assertNull(policy.refusal("Hall_Upstairs_Switch_1", "ON"));
         assertNull(policy.refusal("Pergola_Awning", "UP"));
         assertNull(policy.refusal("Unknown_Item", "ON"));
+    }
+
+    @Test
+    public void lightsAndCamerasNamedAfterADoorAreAllowed() {
+        register(new SwitchItem("Door_OnOff_Only"), "Door", "Lightbulb");
+        register(new ColorItem("Door_Color"), "Door");
+        register(new SwitchItem("Dining_Door_Spot_1"), "Dining door spot");
+        GroupItem camera = register(new GroupItem("Cam_Frontdoor"), "Front door camera", "Camera");
+        SwitchItem recordings = register(new SwitchItem("Cam_Frontdoor_Recordings"), "Enable Recordings");
+        recordings.addGroupName(camera.getName());
+        register(new SwitchItem("Dishwasher_Door_Signal"), "Door signal");
+
+        assertNull(policy.refusal("Door_OnOff_Only", "ON"));
+        assertNull(policy.refusal("Door_Color", "ON"));
+        assertNull(policy.refusal("Dining_Door_Spot_1", "ON"));
+        assertNull(policy.refusal("Cam_Frontdoor_Recordings", "ON"));
+        assertNull(policy.refusal("Dishwasher_Door_Signal", "OFF"));
     }
 
     @Test
