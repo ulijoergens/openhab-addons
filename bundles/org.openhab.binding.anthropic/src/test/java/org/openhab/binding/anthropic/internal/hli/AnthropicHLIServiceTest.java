@@ -599,7 +599,8 @@ public class AnthropicHLIServiceTest {
 
         assertEquals("Which light do you mean?", command("Turn on the light"));
 
-        assertEquals(2, sentMessages.size());
+        // a choice has no commands to ask for
+        assertEquals(1, sentMessages.size());
         assertEquals(List.of(), sentCommands);
     }
 
@@ -611,10 +612,10 @@ public class AnthropicHLIServiceTest {
             if (sentMessages.size() > 1) {
                 throw new AnthropicApiException("Overloaded", 529, "Overloaded");
             }
-            return response("end_turn", "[{\"type\":\"text\",\"text\":\"Which light do you mean?\"}]");
+            return response("end_turn", "[{\"type\":\"text\",\"text\":\"Should I switch it on?\"}]");
         }).when(apiClient).sendMessages(anyList(), anyList(), anyString(), any(), any());
 
-        assertEquals("Which light do you mean?", command("Turn on the light"));
+        assertEquals("Should I switch it on?", command("Turn on the light"));
     }
 
     @Test

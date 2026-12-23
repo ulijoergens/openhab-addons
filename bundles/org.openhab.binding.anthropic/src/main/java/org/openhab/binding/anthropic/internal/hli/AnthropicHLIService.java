@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -96,6 +97,9 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             After using tools, reply with a short natural language answer.
             To command devices, send all commands at once without asking first. If the user has to confirm them, they
             are held back and the user is asked. Ask the user only which device is meant, never whether to go ahead.
+            Lights in the plural or the lights of a room ("the Salon lights", "lights on in the kitchen") mean all lights
+            of that room: command every one of them in one response and do not ask which. Ask which one only if the user
+            speaks of a single device and several fit.
             States mentioned earlier in the conversation may have changed since: before stating the current state             of a device, read it again with a tool instead of repeating an earlier answer.
             """;
     /**
@@ -103,9 +107,24 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
      * the user's "yes" must refer to known commands.
      */
     private static final String COMMANDS_FOR_QUESTION = """
-            (Automatic check, not from the user: if your question asks whether to send commands, call the tools with
-            exactly these commands now. They will not be executed, but held back until the user agrees.
-            Otherwise reply only: OK)""";
+            (From openHAB: your question has not been shown to the user yet. If it asks whether to switch or change
+            something, call the command tool now, once for every device you meant. Nothing is switched by that: openHAB
+            holds these commands back, asks the user itself and sends them only after a yes. Offers such as "Shall I
+            turn it on?" or "Should I switch both on?" count too. If your question only asks which device or what the
+            user means, reply just: OK)""";
+    /** The same for a question that clearly asks whether to go ahead, in English: there is nothing else to reply. */
+    private static final String COMMANDS_FOR_GO_AHEAD = """
+            (From openHAB: your question has not been shown to the user yet, because it came without its commands. Call
+            the command tool now, once for every device your question was about, with the command you meant. Do not
+            write any text. Nothing is switched by that: openHAB holds the commands back, asks the user itself and sends
+            them only after a yes.)""";
+    private static final Pattern GO_AHEAD = Pattern.compile(
+            "\\b(shall|should|can|may) i\\b|\\bgo ahead\\b|\\b(do you want|would you like)\\b|\\bconfirm\\b",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern ANNOUNCEMENT = Pattern.compile("\\bwould (switch|turn|change|set)\\b",
+            Pattern.CASE_INSENSITIVE);
+    /** A question that lets the user choose has no commands yet. */
+    private static final Pattern CHOICE = Pattern.compile("\\b(which|what|or)\\b", Pattern.CASE_INSENSITIVE);
     static final String HELD_BACK = "Not executed: confirmation needed";
     private static final String KEY_CONFIRM = "hli.confirm.";
     /** The core tool that sends commands; it is not exported as a constant. */
@@ -296,6 +315,9 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                     if (allHeld) {
                         // openHAB asks itself: faster than another model turn, and about exactly the held back commands
                         String lead = question != null ? withoutLastQuestion(question, locale) : "";
+                        if (ANNOUNCEMENT.matcher(lead).find()) {
+                            lead = ""; // openHAB's question says the same
+                        }
                         return finish(conversation, unstored, (lead + " " + confirmationQuestion(held, locale)).trim(),
                                 locale);
                     } else if (question != null) {
@@ -320,10 +342,13 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                 }
                 if (config.confirmMultipleDevices && canCommand && turn < maxTurns && guard.held().isEmpty()
                         && AnthropicResponse.STOP_END_TURN.equals(stopReason) && text.trim().endsWith("?")) {
-                    question = text;
-                    messages.add(AnthropicMessage.of(AnthropicMessage.ROLE_USER,
-                            List.of(AnthropicContentBlock.text(COMMANDS_FOR_QUESTION))));
-                    continue;
+                    String check = commandCheck(text, locale);
+                    if (check != null) {
+                        question = text;
+                        messages.add(AnthropicMessage.of(AnthropicMessage.ROLE_USER,
+                                List.of(AnthropicContentBlock.text(check))));
+                        continue;
+                    }
                 }
                 return finish(conversation, unstored, text, locale);
             }
@@ -342,6 +367,17 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             memory.remember(conversation.getMessages());
         }
         return answer;
+    }
+
+    /**
+     * Returns what to send to the model to get the commands behind a question, or null if it cannot have any.
+     */
+    private static @Nullable String commandCheck(String answer, Locale locale) {
+        if (!Locale.ENGLISH.getLanguage().equals(locale.getLanguage())) {
+            return COMMANDS_FOR_QUESTION;
+        }
+        String last = answer.trim().substring(withoutLastQuestion(answer, locale).length());
+        return GO_AHEAD.matcher(last).find() && !CHOICE.matcher(last).find() ? COMMANDS_FOR_GO_AHEAD : null;
     }
 
     private static boolean isCommandTool(String name) {
