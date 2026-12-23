@@ -92,6 +92,7 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             You have tools available to interact with the smart home. Use them when appropriate.
             If the request cannot be fulfilled by any tool, or it is a general question, answer directly.
             After using tools, reply with a short natural language answer.
+            States mentioned earlier in the conversation may have changed since: before stating the current state             of a device, read it again with a tool instead of repeating an earlier answer.
             """;
     /** The core tool that sends commands; it is not exported as a constant. */
     static final String SEND_COMMAND_TOOL = "item-send-command";
