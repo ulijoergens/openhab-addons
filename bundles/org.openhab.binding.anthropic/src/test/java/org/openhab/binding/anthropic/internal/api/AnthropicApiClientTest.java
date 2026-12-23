@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.client.Request;
@@ -127,6 +128,31 @@ public class AnthropicApiClientTest {
         assertFalse(body.has("output_config"));
         assertFalse(body.has("fallbacks"));
         assertNull(captureHeaders().get("anthropic-beta"));
+    }
+
+    private @Nullable String thinkingType(String model, String effort) throws Exception {
+        apiClient.sendPrompt("Hi", null, new AnthropicApiClient.Settings(model, 500, effort, false, false, 30));
+        JsonObject thinking = captureRequestBody().getAsJsonObject("thinking");
+        if (thinking == null) {
+            return null;
+        }
+        assertFalse(thinking.has("display"));
+        return thinking.get("type").getAsString();
+    }
+
+    @Test
+    public void thinkingIsTurnedOffForAModelThatThinksByDefault() throws Exception {
+        assertEquals("disabled", thinkingType("claude-haiku-5-5", "low"));
+    }
+
+    @Test
+    public void thinkingIsLeftOutIfTheEffortNeedsIt() throws Exception {
+        assertNull(thinkingType("claude-haiku-5-5", "max"));
+    }
+
+    @Test
+    public void thinkingIsLeftOutForAModelThatAlwaysThinks() throws Exception {
+        assertNull(thinkingType("claude-opus-5-5", "low"));
     }
 
     @Test

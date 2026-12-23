@@ -32,7 +32,7 @@ The `account` Thing requires an API key, which can be created in the [Claude Con
 | conversationMemory     | integer | How long in seconds earlier requests and answers are remembered for follow-ups, when the client names no conversation. 0 disables it.         | 120             | no       | yes      |
 | confirmMultipleDevices | boolean | Asks before sending commands that would control more than one device in one request, counting every device of a group.                        | true            | no       | yes      |
 | blockUnlocking         | boolean | Refuses commands that could open or unlock doors, locks, gates and garage doors; locking and closing stay allowed.                            | true            | no       | yes      |
-| thinking               | boolean | Requests adaptive thinking with a summary of the model's reasoning. Disable it for older models without adaptive thinking, such as Haiku 4.5. | true            | no       | yes      |
+| thinking               | boolean | Lets the model think before it answers. Turn it off for faster answers, and for older models without adaptive thinking, such as Haiku 4.5.    | true            | no       | yes      |
 | refusalFallback        | boolean | When the model declines a request for safety reasons, lets the API retry it on a fallback model. Models that don't accept it are detected.    | true            | no       | yes      |
 | requestTimeout         | integer | Timeout in seconds for API requests.                                                                                                          | 60              | no       | yes      |
 
@@ -164,6 +164,8 @@ The model, effort, maximum tokens, maximum model turns and interpretation timeou
 
 The interpreter lets Claude use the tools openHAB provides, for example to find Items, read their state and send commands.
 When thinking is enabled, a summary of the model's reasoning is added to the conversation.
+Turning `thinking` off makes answers to simple requests faster, at the price of less care with complicated ones; models that always think, such as Claude Opus 5.5, ignore the setting.
+When commands complete a request, Claude gives its answer together with them, and the interpreter returns it as soon as all commands were sent, without asking Claude again.
 Requests use prompt caching, which lowers the cost of repeated requests with the same system prompt and tools, also across conversations and voice satellites.
 Clients that name a conversation, such as the Main UI chat, keep their history in openHAB.
 Voice dialogs, Siri shortcuts and plain REST calls name none, so the interpreter remembers their last requests and answers itself, for the time set in `conversationMemory`.

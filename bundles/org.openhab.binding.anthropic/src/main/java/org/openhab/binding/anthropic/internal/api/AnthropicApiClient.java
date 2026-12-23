@@ -15,6 +15,7 @@ package org.openhab.binding.anthropic.internal.api;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -74,6 +75,14 @@ public class AnthropicApiClient {
      */
     private static final List<String> FALLBACK_MODEL_PREFIXES = List.of("claude-opus-5", "claude-sonnet-5-5",
             "claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-1", "claude-mythos-5-2");
+    /**
+     * Models that think unless told otherwise, with the thinking type that turns it off. Models that always think
+     * (such as Claude Opus 5.5) and models that only think on request are not listed: the parameter is left out.
+     */
+    private static final Map<String, String> THINKING_OFF_TYPES = Map.of("claude-haiku-5-5", "disabled",
+            "claude-sonnet-5", "disabled", "claude-opus-5", "disabled", "claude-sonnet-5-5", "between_tools");
+    /** Effort levels at which the API rejects turning thinking off. */
+    private static final Set<String> THINKING_ONLY_EFFORTS = Set.of("xhigh", "max");
 
     private final Logger logger = LoggerFactory.getLogger(AnthropicApiClient.class);
 
@@ -93,7 +102,8 @@ public class AnthropicApiClient {
      * @param model the model id
      * @param maxTokens the maximum number of output tokens, including thinking
      * @param effort the effort level, or null to use the model's default
-     * @param thinking whether to request adaptive thinking with summarized output
+     * @param thinking true to request adaptive thinking with summarized output, false to turn thinking off where
+     *            the model allows it
      * @param refusalFallback whether to let the API retry a refused request on a fallback model
      * @param timeoutSeconds the request timeout in seconds; no retry is started once this time has passed
      */
@@ -227,8 +237,7 @@ public class AnthropicApiClient {
             Settings settings, boolean fallback) {
         String effort = settings.effort();
         AnthropicRequest request = new AnthropicRequest(settings.model(), settings.maxTokens(), system, messages,
-                tools.isEmpty() ? null : tools,
-                settings.thinking() ? new AnthropicRequest.Thinking("adaptive", "summarized") : null,
+                tools.isEmpty() ? null : tools, thinking(settings),
                 effort != null && !effort.isBlank() ? new AnthropicRequest.OutputConfig(effort) : null,
                 new AnthropicRequest.CacheControl(CACHE_EPHEMERAL), fallback ? "default" : null);
         return gson.toJson(request);
@@ -300,6 +309,16 @@ public class AnthropicApiClient {
         return hasSuffix && uncachedSystemSuffix != null
                 ? List.of(cached, AnthropicRequest.SystemBlock.text(uncachedSystemSuffix, null))
                 : List.of(cached);
+    }
+
+    private static AnthropicRequest.@Nullable Thinking thinking(Settings settings) {
+        if (settings.thinking()) {
+            return new AnthropicRequest.Thinking("adaptive", "summarized");
+        }
+        String effort = settings.effort();
+        String offType = THINKING_OFF_TYPES.get(settings.model());
+        return offType == null || effort != null && THINKING_ONLY_EFFORTS.contains(effort) ? null
+                : new AnthropicRequest.Thinking(offType, null);
     }
 
     static boolean supportsRefusalFallback(String model) {

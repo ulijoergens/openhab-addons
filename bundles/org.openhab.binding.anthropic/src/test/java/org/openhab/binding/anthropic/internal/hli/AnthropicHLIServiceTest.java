@@ -53,6 +53,7 @@ import org.openhab.core.voice.text.InterpreterContext;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationRole;
 import org.openhab.core.voice.text.interpreter.llm.LLMTool;
+import org.openhab.core.voice.text.interpreter.llm.LLMToolException;
 import org.openhab.core.voice.text.interpreter.llm.LLMToolParam;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
@@ -464,7 +465,10 @@ public class AnthropicHLIServiceTest {
             }
 
             @Override
-            public String call(Map<String, Object> params, @Nullable Locale locale) {
+            public String call(Map<String, Object> params, @Nullable Locale locale) throws LLMToolException {
+                if ("Broken_Light".equals(params.get("itemName"))) {
+                    throw new LLMToolException("Item not found");
+                }
                 sentCommands.add(params.get("itemName") + "=" + params.get("command"));
                 return "Sent";
             }
@@ -519,6 +523,58 @@ public class AnthropicHLIServiceTest {
         command("Turn on the hall light");
 
         assertEquals(List.of("Hall_Light=ON"), sentCommands);
+    }
+
+    private static String withText(String text, String toolCalls) {
+        return "[{\"type\":\"text\",\"text\":\"" + text + "\"}," + toolCalls.substring(1);
+    }
+
+    @Test
+    public void answerGivenWithASentCommandNeedsNoSecondRequest() throws Exception {
+        modelSends(withText("The hall light is on.", commandCalls("Hall_Light")));
+
+        assertEquals("The hall light is on.", command("Turn on the hall light"));
+
+        assertEquals(List.of("Hall_Light=ON"), sentCommands);
+        assertEquals(1, sentMessages.size());
+
+        // the follow-up request knows the command and the answer
+        command("And now?");
+        List<AnthropicMessage> followUp = sentMessages.get(1);
+        assertEquals(List.of("user", "assistant", "user", "assistant", "user"),
+                followUp.stream().map(AnthropicMessage::role).toList());
+        assertEquals("The hall light is on.", ((AnthropicContentBlock) followUp.get(3).content().getFirst()).text());
+    }
+
+    @Test
+    public void answerGivenWithHeldBackCommandsIsNotUsed() throws Exception {
+        modelSends(withText("Both lights are on.", commandCalls("Hall_Light", "Kitchen_Light")));
+
+        assertEquals("OK", command("Turn on the hall and kitchen lights"));
+        assertEquals(List.of(), sentCommands);
+
+        assertEquals("Both lights are on.", command("Yes"));
+        assertEquals(List.of("Hall_Light=ON", "Kitchen_Light=ON"), sentCommands);
+    }
+
+    @Test
+    public void answerGivenWithAFailedCommandIsNotUsed() throws Exception {
+        modelSends(withText("Done.", commandCalls("Hall_Light", "Broken_Light")));
+        config.confirmMultipleDevices = false;
+
+        assertEquals("OK", command("Turn on the lights"));
+        assertEquals(2, sentMessages.size());
+    }
+
+    @Test
+    public void answerGivenWithOtherToolsIsNotUsed() throws Exception {
+        modelSends(withText("Let me check.",
+                "[{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"Item_State\",\"input\":{\"item\":\"Lamp1\"}}]"));
+        Conversation conversation = new Conversation("");
+        conversation.addMessage(ConversationRole.USER, "Is Lamp1 on?");
+
+        assertEquals("OK", service.interpret(Locale.ENGLISH,
+                new InterpreterContext(conversation, List.of(stateTool()), null, "You control a smart home.")));
     }
 
     @Test

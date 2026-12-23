@@ -92,6 +92,9 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             You have tools available to interact with the smart home. Use them when appropriate.
             If the request cannot be fulfilled by any tool, or it is a general question, answer directly.
             After using tools, reply with a short natural language answer.
+            If sending commands completes the request, write that answer as text before the tool calls of the same response,
+            worded as already done, for example "The hall light is on.". It is used only if all commands were sent.
+            Write no text with the tool calls if you need their results, or have more to do or to say afterwards.
             States mentioned earlier in the conversation may have changed since: before stating the current state             of a device, read it again with a tool instead of repeating an earlier answer.
             """;
     /** The core tool that sends commands; it is not exported as a constant. */
@@ -257,8 +260,14 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             addThinking(conversation, content, locale);
 
             if (AnthropicResponse.STOP_TOOL_USE.equals(stopReason)) {
-                messages.add(AnthropicMessage.of(AnthropicMessage.ROLE_USER,
-                        runTools(conversation, content, tools, guard, locale)));
+                List<AnthropicContentBlock> results = runTools(conversation, content, tools, guard, locale);
+                String confirmation = commandConfirmation(response, results);
+                if (confirmation != null) {
+                    // saves a model turn, which would only repeat this answer
+                    finish(conversation, unstored, confirmation, locale);
+                    return confirmation;
+                }
+                messages.add(AnthropicMessage.of(AnthropicMessage.ROLE_USER, results));
             } else if (AnthropicResponse.STOP_PAUSE_TURN.equals(stopReason)) {
                 // the API paused a long turn; sending the conversation again lets the model continue it
                 continue;
@@ -273,15 +282,36 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                 if (AnthropicResponse.STOP_MAX_TOKENS.equals(stopReason)) {
                     logger.debug("Response was cut off at the maximum number of tokens");
                 }
-                addMessage(conversation, ConversationRole.OPENHAB, text, locale);
-                if (unstored) {
-                    memory.remember(conversation.getMessages());
-                }
+                finish(conversation, unstored, text, locale);
                 return text;
             }
         }
         logger.warn("Cannot interpret: model turn limit exceeded (max {} turns)", maxTurns);
         throw technicalProblem(locale, null);
+    }
+
+    /**
+     * Returns the answer the model already gave along with its commands, if the response holds nothing but commands
+     * and all of them were sent. Otherwise returns null: the model then needs another turn to see the results.
+     */
+    private @Nullable String commandConfirmation(AnthropicResponse response, List<AnthropicContentBlock> results) {
+        String commandTool = AnthropicMessageMapper.toolName(SEND_COMMAND_TOOL);
+        boolean onlyCommands = response.contentOrEmpty().stream()
+                .filter(b -> AnthropicContentBlock.TYPE_TOOL_USE.equals(AnthropicResponse.stringField(b, "type")))
+                .allMatch(b -> commandTool.equals(AnthropicResponse.stringField(b, "name")));
+        if (!onlyCommands || results.isEmpty() || results.stream().anyMatch(r -> Boolean.TRUE.equals(r.isError()))) {
+            return null;
+        }
+        String text = response.getText();
+        return text == null || text.isBlank() ? null : text.trim();
+    }
+
+    private void finish(Conversation conversation, boolean unstored, String answer, Locale locale)
+            throws InterpretationException {
+        addMessage(conversation, ConversationRole.OPENHAB, answer, locale);
+        if (unstored) {
+            memory.remember(conversation.getMessages());
+        }
     }
 
     /**

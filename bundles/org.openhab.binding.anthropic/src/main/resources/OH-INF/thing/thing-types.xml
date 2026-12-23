@@ -106,8 +106,11 @@
 			</parameter>
 			<parameter name="thinking" type="boolean" groupName="hli">
 				<label>Thinking</label>
-				<description>Requests adaptive thinking with a summary of the model's reasoning. Disable it for older models that do
-					not support adaptive thinking, such as Claude Haiku 4.5.</description>
+				<description>Lets the model think before it answers, and adds a summary of its reasoning to the conversation.
+					Turn it
+					off for faster answers to simple requests; models that always think, such as Claude Opus 5.5, ignore
+					this. Must be
+					off for older models without adaptive thinking, such as Claude Haiku 4.5.</description>
 				<default>true</default>
 				<advanced>true</advanced>
 			</parameter>
