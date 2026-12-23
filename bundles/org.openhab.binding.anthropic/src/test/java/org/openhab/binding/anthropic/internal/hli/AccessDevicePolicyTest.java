@@ -13,19 +13,25 @@
 package org.openhab.binding.anthropic.internal.hli;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.openhab.core.items.GenericItem;
 import org.openhab.core.items.GroupItem;
+import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.library.items.ColorItem;
 import org.openhab.core.library.items.RollershutterItem;
 import org.openhab.core.library.items.SwitchItem;
+import org.openhab.core.types.CommandDescription;
+import org.openhab.core.types.CommandOption;
 
 /**
  * Tests for {@link AccessDevicePolicy}.
@@ -112,5 +118,24 @@ public class AccessDevicePolicyTest {
         everything.addMember(register(new SwitchItem("Gate_Opener"), "Gate"));
 
         assertNotNull(policy.refusal("Everything", "ON"));
+    }
+
+    @Test
+    public void commandOptionsLabelledAsLockingAreAllowed() {
+        Item carLock = Objects.requireNonNull(mock(Item.class));
+        when(carLock.getName()).thenReturn("CLA_Lock_StatusControl");
+        when(carLock.getLabel()).thenReturn("Lock Status and Control");
+        when(carLock.getType()).thenReturn("Number");
+        when(carLock.getTags()).thenReturn(Set.of());
+        when(carLock.getGroupNames()).thenReturn(List.of());
+        CommandDescription description = Objects.requireNonNull(mock(CommandDescription.class));
+        when(description.getCommandOptions())
+                .thenReturn(List.of(new CommandOption("2", "Lock"), new CommandOption("0", "Unlock")));
+        when(carLock.getCommandDescription(any())).thenReturn(description);
+        when(itemRegistry.get("CLA_Lock_StatusControl")).thenReturn(carLock);
+
+        assertNull(policy.refusal("CLA_Lock_StatusControl", "2"));
+        assertNotNull(policy.refusal("CLA_Lock_StatusControl", "0"));
+        assertNotNull(policy.refusal("CLA_Lock_StatusControl", "1"));
     }
 }

@@ -25,6 +25,8 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
 import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.types.CommandDescription;
+import org.openhab.core.types.CommandOption;
 
 /**
  * The {@link AccessDevicePolicy} decides whether a command to an access device (a door, lock, gate or garage door)
@@ -88,10 +90,31 @@ class AccessDevicePolicy {
         if (CLOSING_COMMANDS.contains(command)) {
             return true;
         }
+        // a command option labelled as locking, e.g. "2" = "Lock" on a car's lock channel
+        CommandDescription description = device.getCommandDescription(null);
+        if (description != null) {
+            for (CommandOption option : description.getCommandOptions()) {
+                String label = option.getLabel();
+                if (option.getCommand().equalsIgnoreCase(command) && label != null
+                        && Set.of("lock", "locked").containsAll(labelWords(label))) {
+                    return true;
+                }
+            }
+        }
         // lock Items such as Nuki's are switches that lock with ON
         return "ON".equals(command)
                 && hasTagOrWord(device, Set.of("lock"), Set.of("lock", "locks", "locking", "doorlock"))
                 && !words(device).contains("opener");
+    }
+
+    private static Set<String> labelWords(String label) {
+        Set<String> words = new HashSet<>();
+        for (String word : label.toLowerCase(Locale.ROOT).split("[^\\p{L}]+")) {
+            if (!word.isEmpty()) {
+                words.add(word);
+            }
+        }
+        return words.isEmpty() ? Set.of("") : words;
     }
 
     boolean isAccessDevice(Item item) {
