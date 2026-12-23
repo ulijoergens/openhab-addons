@@ -30,7 +30,6 @@ import org.openhab.binding.anthropic.internal.api.dto.AnthropicResponse;
 import org.openhab.binding.anthropic.internal.hli.AnthropicHLIService;
 import org.openhab.core.i18n.TranslationProvider;
 import org.openhab.core.io.net.http.HttpClientFactory;
-import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.thing.Channel;
 import org.openhab.core.thing.ChannelUID;
@@ -61,16 +60,14 @@ public class AnthropicHandler extends BaseThingHandler {
     private volatile List<AnthropicModel> models = List.of();
     private @Nullable ScheduledFuture<?> initFuture;
     private final TranslationProvider i18nProvider;
-    private final ItemRegistry itemRegistry;
     private final BundleContext bundleContext;
     private @Nullable ServiceRegistration<?> interpreterRegistration;
 
     public AnthropicHandler(Thing thing, HttpClientFactory httpClientFactory, TranslationProvider i18nProvider,
-            ItemRegistry itemRegistry, BundleContext bundleContext) {
+            BundleContext bundleContext) {
         super(thing);
         this.httpClient = httpClientFactory.getCommonHttpClient();
         this.i18nProvider = i18nProvider;
-        this.itemRegistry = itemRegistry;
         this.bundleContext = bundleContext;
     }
 
@@ -207,7 +204,7 @@ public class AnthropicHandler extends BaseThingHandler {
     private synchronized void registerInterpreter() {
         if (interpreterRegistration == null) {
             interpreterRegistration = bundleContext.registerService(HumanLanguageInterpreter.class,
-                    new AnthropicHLIService(this, i18nProvider, itemRegistry, bundleContext.getBundle()), null);
+                    new AnthropicHLIService(this, i18nProvider, bundleContext.getBundle()), null);
         }
     }
 

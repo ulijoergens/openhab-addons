@@ -20,7 +20,6 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.i18n.TranslationProvider;
 import org.openhab.core.io.net.http.HttpClientFactory;
-import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.binding.BaseThingHandlerFactory;
@@ -42,14 +41,12 @@ public class AnthropicHandlerFactory extends BaseThingHandlerFactory {
     private static final Set<ThingTypeUID> SUPPORTED_THING_TYPES_UIDS = Set.of(THING_TYPE_ACCOUNT);
     private final HttpClientFactory httpClientFactory;
     private final TranslationProvider i18nProvider;
-    private final ItemRegistry itemRegistry;
 
     @Activate
     public AnthropicHandlerFactory(@Reference HttpClientFactory httpClientFactory,
-            @Reference TranslationProvider i18nProvider, @Reference ItemRegistry itemRegistry) {
+            @Reference TranslationProvider i18nProvider) {
         this.httpClientFactory = httpClientFactory;
         this.i18nProvider = i18nProvider;
-        this.itemRegistry = itemRegistry;
     }
 
     @Override
@@ -60,7 +57,7 @@ public class AnthropicHandlerFactory extends BaseThingHandlerFactory {
     @Override
     protected @Nullable ThingHandler createHandler(Thing thing) {
         if (THING_TYPE_ACCOUNT.equals(thing.getThingTypeUID())) {
-            return new AnthropicHandler(thing, httpClientFactory, i18nProvider, itemRegistry, bundleContext);
+            return new AnthropicHandler(thing, httpClientFactory, i18nProvider, bundleContext);
         }
         return null;
     }

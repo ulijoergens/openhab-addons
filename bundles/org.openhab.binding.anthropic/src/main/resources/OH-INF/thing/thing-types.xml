@@ -89,21 +89,6 @@
 				<default>120</default>
 				<advanced>true</advanced>
 			</parameter>
-			<parameter name="confirmMultipleDevices" type="boolean" groupName="hli">
-				<label>Confirm Commands to Several Devices</label>
-				<description>Asks the user before sending commands that, within one request, would control more than one device,
-					counting every device of a group. This protects against misheard voice commands switching many devices.</description>
-				<default>true</default>
-				<advanced>true</advanced>
-			</parameter>
-			<parameter name="blockUnlocking" type="boolean" groupName="hli">
-				<label>Block Unlocking</label>
-				<description>Refuses commands that could open or unlock doors, locks, gates and garage doors; locking and closing
-					stay allowed. Devices are recognized by their semantic tags or by words such as door, lock or gate in their name or
-					label.</description>
-				<default>true</default>
-				<advanced>true</advanced>
-			</parameter>
 			<parameter name="thinking" type="boolean" groupName="hli">
 				<label>Thinking</label>
 				<description>Requests adaptive thinking with a summary of the model's reasoning. Disable it for older models that do

@@ -34,8 +34,6 @@ public class AnthropicConfiguration {
     public int maxModelTurns = DEFAULT_MAX_MODEL_TURNS;
     public int interpretationTimeout = DEFAULT_INTERPRETATION_TIMEOUT;
     public int conversationMemory = DEFAULT_CONVERSATION_MEMORY;
-    public boolean confirmMultipleDevices = true;
-    public boolean blockUnlocking = true;
     public boolean thinking = true;
     public boolean refusalFallback = true;
 }
