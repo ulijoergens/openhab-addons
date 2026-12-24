@@ -449,11 +449,13 @@ public class AnthropicHLIServiceTest {
         }).when(apiClient).sendMessages(anyList(), anyList(), anyString(), any(), any());
     }
 
+    /** The conversation of the voice dialog or chat that the commands of a test belong to. */
+    private Conversation chat = new Conversation("");
+
     private String command(String text) throws Exception {
-        Conversation conversation = new Conversation("");
-        conversation.addMessage(ConversationRole.USER, text);
+        chat.addMessage(ConversationRole.USER, text);
         return service.interpret(Locale.ENGLISH,
-                new InterpreterContext(conversation, List.of(commandTool()), null, "You control a smart home."));
+                new InterpreterContext(chat, List.of(commandTool()), null, "You control a smart home."));
     }
 
     private static String lastToolResult(List<AnthropicMessage> messages) {
@@ -593,6 +595,64 @@ public class AnthropicHLIServiceTest {
         command("Yes");
 
         assertEquals(List.of(), sentCommands);
+    }
+
+    @Test
+    public void answerInBetweenIsNoConfirmation() throws Exception {
+        twoLights();
+        modelSends(commandCalls("Hall_Light", "Kitchen_Light"));
+
+        command("Turn on the hall and kitchen lights");
+        // another interpreter (for example a local one) answers something else in the same conversation
+        chat.addMessage(ConversationRole.USER, "What time is it?");
+        chat.addMessage(ConversationRole.OPENHAB, "It is ten.");
+
+        assertEquals("This would switch on 2 lights. Should I go ahead?", command("Yes"));
+        assertEquals(List.of(), sentCommands);
+    }
+
+    @Test
+    public void refusalHandledElsewhereIsNoConfirmationOfTheSameRequest() throws Exception {
+        twoLights();
+        modelSends(commandCalls("Hall_Light", "Kitchen_Light"));
+
+        command("Turn on the hall and kitchen lights");
+        // a rule answered the "no" without asking the model
+        chat.addMessage(ConversationRole.USER, "No");
+        chat.addMessage(ConversationRole.OPENHAB, "Okay, I won't.");
+
+        assertEquals("This would switch on 2 lights. Should I go ahead?",
+                command("Turn on the hall and kitchen lights"));
+        assertEquals(List.of(), sentCommands);
+    }
+
+    @Test
+    public void clearedConversationIsNoConfirmation() throws Exception {
+        twoLights();
+        modelSends(commandCalls("Hall_Light", "Kitchen_Light"));
+
+        command("Turn on the hall and kitchen lights");
+        // the conversation expired and starts again
+        chat = new Conversation("");
+
+        assertEquals("This would switch on 2 lights. Should I go ahead?", command("Yes"));
+        assertEquals(List.of(), sentCommands);
+    }
+
+    @Test
+    public void confirmationRightAfterTheQuestionIsSent() throws Exception {
+        twoLights();
+        modelSends(commandCalls("Hall_Light", "Kitchen_Light"));
+
+        command("Turn on the hall and kitchen lights");
+        command("Yes, go ahead");
+
+        assertEquals(List.of("Hall_Light=ON", "Kitchen_Light=ON"), sentCommands);
+    }
+
+    private void twoLights() {
+        when(itemRegistry.get("Hall_Light")).thenReturn(new SwitchItem("Hall_Light"));
+        when(itemRegistry.get("Kitchen_Light")).thenReturn(new SwitchItem("Kitchen_Light"));
     }
 
     @Test

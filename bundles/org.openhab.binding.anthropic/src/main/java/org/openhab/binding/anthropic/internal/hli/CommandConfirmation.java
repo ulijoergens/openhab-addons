@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 
 /**
  * The {@link CommandConfirmation} keeps the commands that the interpreter held back because they would control
@@ -35,7 +36,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 class CommandConfirmation {
     static final Duration EXPIRY = Duration.ofMinutes(2);
 
-    private record Pending(Set<String> commands, long request, Instant created) {
+    private record Pending(Set<String> commands, long request, Instant created, @Nullable Integer question) {
     }
 
     private final Clock clock;
@@ -53,19 +54,42 @@ class CommandConfirmation {
      * @param request the number of the request that held them back
      */
     synchronized void hold(String conversationId, Set<String> commands, long request) {
-        pending.put(conversationId, new Pending(Set.copyOf(commands), request, clock.instant()));
+        pending.put(conversationId, new Pending(Set.copyOf(commands), request, clock.instant(), null));
+    }
+
+    /**
+     * Notes the message that asked the user about the commands held back by the given request.
+     *
+     * @param conversationId the conversation
+     * @param request the number of the request that held them back
+     * @param messageId the id of the answer that asked for the confirmation
+     */
+    synchronized void asked(String conversationId, long request, int messageId) {
+        Pending held = pending.get(conversationId);
+        if (held != null && held.request() == request && held.question() == null) {
+            pending.put(conversationId,
+                    new Pending(held.commands(), held.request(), held.created(), Integer.valueOf(messageId)));
+        }
     }
 
     /**
      * Returns whether all given commands were held back by an earlier request of the conversation that has not
-     * expired. A confirmation is used up by the request that sends the commands.
+     * expired, and the user's request directly answers the question about them: the message before it must be that
+     * question. A confirmation is used up by the request that sends the commands; one that does not apply is dropped.
+     *
+     * @param previousMessage the id of the message right before the user's request, if it is an answer
      */
-    synchronized boolean confirm(String conversationId, Set<String> commands, long request) {
+    synchronized boolean confirm(String conversationId, Set<String> commands, long request,
+            @Nullable Integer previousMessage) {
         Pending held = pending.get(conversationId);
         if (held == null) {
             return false;
         }
-        if (clock.instant().isAfter(held.created().plus(EXPIRY))) {
+        Integer question = held.question();
+        if (clock.instant().isAfter(held.created().plus(EXPIRY)) || question == null
+                || !question.equals(previousMessage)) {
+            // expired, or the user's request does not directly follow the question: something else was said or
+            // answered in between (another interpreter, a rule, a cleared conversation), so it must be asked again
             pending.remove(conversationId);
             return false;
         }

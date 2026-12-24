@@ -256,7 +256,8 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
 
         CommandGuard guard = new CommandGuard(conversation.getId(), requestCounter.incrementAndGet(),
                 config.confirmMultipleDevices, config.blockUnlocking,
-                !conversation.getLastMessage().content().trim().endsWith("?"));
+                !conversation.getLastMessage().content().trim().endsWith("?"),
+                previousAnswer(conversation.getMessages()));
         boolean canCommand = tools.stream().anyMatch(t -> COMMAND_TOOLS.contains(t.getUID()));
         boolean onlyCommands = true;
         // the answer that ended with a question, while the model is asked for the commands behind it
@@ -275,7 +276,7 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             } catch (AnthropicApiException e) {
                 if (question != null) {
                     logger.debug("Could not check the question for commands: {}", e.getMessage());
-                    return finish(conversation, question, locale);
+                    return finish(conversation, guard, question, locale);
                 }
                 throw requestFailed(anthropicHandler, locale, e);
             }
@@ -305,16 +306,17 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                         if (ANNOUNCEMENT.matcher(lead).find()) {
                             lead = ""; // openHAB's question says the same
                         }
-                        return finish(conversation, (lead + " " + confirmationQuestion(held, locale)).trim(), locale);
+                        return finish(conversation, guard, (lead + " " + confirmationQuestion(held, locale)).trim(),
+                                locale);
                     } else if (question != null) {
-                        return finish(conversation, question, locale);
+                        return finish(conversation, guard, question, locale);
                     }
                 }
             } else if (AnthropicResponse.STOP_PAUSE_TURN.equals(stopReason)) {
                 // the API paused a long turn; sending the conversation again lets the model continue it
                 continue;
             } else if (question != null) {
-                return finish(conversation, question, locale);
+                return finish(conversation, guard, question, locale);
             } else {
                 String text = response.getText();
                 if (AnthropicResponse.STOP_REFUSAL.equals(stopReason) && (text == null || text.isBlank())) {
@@ -336,19 +338,35 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                         continue;
                     }
                 }
-                return finish(conversation, text, locale);
+                return finish(conversation, guard, text, locale);
             }
         }
         if (question != null) {
-            return finish(conversation, question, locale);
+            return finish(conversation, guard, question, locale);
         }
         logger.warn("Cannot interpret: model turn limit exceeded (max {} turns)", maxTurns);
         throw technicalProblem(locale, null);
     }
 
-    private String finish(Conversation conversation, String answer, Locale locale) throws InterpretationException {
-        addMessage(conversation, ConversationRole.OPENHAB, answer, locale);
+    private String finish(Conversation conversation, CommandGuard guard, String answer, Locale locale)
+            throws InterpretationException {
+        int id = addMessage(conversation, ConversationRole.OPENHAB, answer, locale);
+        // if this request held back commands, this answer is the question a confirmation has to follow
+        confirmation.asked(conversation.getId(), guard.request, id);
         return answer;
+    }
+
+    /**
+     * Returns the id of the message right before the user's request if it is an answer, otherwise null.
+     */
+    static @Nullable Integer previousAnswer(List<Conversation.Message> messages) {
+        for (int i = messages.size() - 1; i > 0; i--) {
+            if (messages.get(i).role() == ConversationRole.USER) {
+                Conversation.Message previous = messages.get(i - 1);
+                return previous.role() == ConversationRole.OPENHAB ? Integer.valueOf(previous.id()) : null;
+            }
+        }
+        return null;
     }
 
     /**
@@ -517,14 +535,18 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         private final boolean enabled;
         private final boolean blockUnlocking;
         private final boolean mayConfirm;
+        private final @Nullable Integer previousAnswer;
         private final Set<String> controlledDevices = new LinkedHashSet<>();
         private final Map<String, String> held = new LinkedHashMap<>();
 
         /**
          * @param mayConfirm whether the user's request can be a confirmation; a question is none
+         * @param previousAnswer the id of the answer right before the user's request, if any
          */
-        CommandGuard(String conversationId, long request, boolean enabled, boolean blockUnlocking, boolean mayConfirm) {
+        CommandGuard(String conversationId, long request, boolean enabled, boolean blockUnlocking, boolean mayConfirm,
+                @Nullable Integer previousAnswer) {
             this.mayConfirm = mayConfirm;
+            this.previousAnswer = previousAnswer;
             this.conversationId = conversationId;
             this.request = request;
             this.enabled = enabled;
@@ -569,7 +591,7 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                 devices(itemName).forEach(device -> requested.put(device, command));
             }
             if (commands.isEmpty() || !holdAll && (!enabled || devices.size() <= 1
-                    || mayConfirm && confirmation.confirm(conversationId, commands, request))) {
+                    || mayConfirm && confirmation.confirm(conversationId, commands, request, previousAnswer))) {
                 controlledDevices.addAll(devices);
                 return null;
             }
@@ -613,10 +635,10 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         }
     }
 
-    private void addMessage(Conversation conversation, ConversationRole role, String content, Locale locale)
+    private int addMessage(Conversation conversation, ConversationRole role, String content, Locale locale)
             throws InterpretationException {
         try {
-            conversation.addMessage(role, content);
+            return conversation.addMessage(role, content);
         } catch (ConversationException e) {
             logger.warn("Cannot interpret: failed to add {} message to conversation: {}", role, e.getMessage());
             throw technicalProblem(locale, e);
