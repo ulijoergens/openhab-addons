@@ -45,6 +45,7 @@ import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationRole;
 import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 import org.openhab.core.voice.text.interpreter.llm.LLMToolParam;
+import org.openhab.core.voice.text.interpreter.llm.UnrecoverableLLMToolException;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 
@@ -202,9 +203,9 @@ public class AnthropicHLIServiceTest {
     }
 
     @Test
-    public void apiErrorMessageIsShownToTheUserAndReportedOnTheThing() throws Exception {
+    public void apiErrorGivesAShortAnswerAndIsReportedOnTheThing() throws Exception {
         AnthropicApiException error = new AnthropicApiException("Messages request failed with HTTP 400", 400,
-                "Your credit balance is too low to access the Anthropic API.");
+                "messages.0.content.0: unexpected `tool_use_id` found in `tool_result` blocks");
         when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any())).thenThrow(error);
         Conversation conversation = new Conversation("test");
         conversation.addMessage(ConversationRole.USER, "Hello");
@@ -212,10 +213,39 @@ public class AnthropicHLIServiceTest {
         InterpretationException e = assertThrows(InterpretationException.class, () -> service.interpret(Locale.ENGLISH,
                 new InterpreterContext(conversation, List.of(), null, "You control a smart home.")));
 
-        assertEquals(
-                "Cannot interpret, the Anthropic API returned an error: Your credit balance is too low to access the Anthropic API.",
-                e.getMessage());
+        String answer = Objects.requireNonNull(e.getMessage());
+        assertTrue(answer.startsWith("Sorry"), answer);
+        assertFalse(answer.contains("tool_use_id"), "the API's message is for the log, not to be read out");
         verify(handler).reportRequestResult(error);
+    }
+
+    @Test
+    public void refusedToolCallIsExplainedByTheModel() throws Exception {
+        LLMTool readOnlyTool = typedMock(LLMTool.class);
+        when(readOnlyTool.getUID()).thenReturn("item-send-command");
+        when(readOnlyTool.getParamDescriptions(any())).thenReturn(List.of());
+        when(readOnlyTool.call(anyMap(), any()))
+                .thenThrow(new UnrecoverableLLMToolException("Item is read-only: Kitchen_Left_Spot_Switch"));
+        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any())).thenAnswer(invocation -> {
+            List<AnthropicMessage> messages = invocation.getArgument(0);
+            sentMessages.add(List.copyOf(messages));
+            if (sentMessages.size() == 1) {
+                return response("tool_use", """
+                        [{"type":"tool_use","id":"toolu_1","name":"item-send-command",\
+                        "input":{"itemName":"Kitchen_Left_Spot_Switch","command":"ON"}}]""");
+            }
+            return response("end_turn", "[{\"type\":\"text\",\"text\":\"I'm not allowed to switch that.\"}]");
+        });
+        Conversation conversation = new Conversation("test");
+        conversation.addMessage(ConversationRole.USER, "Switch on the left kitchen spot");
+
+        String answer = service.interpret(Locale.ENGLISH,
+                new InterpreterContext(conversation, List.of(readOnlyTool), null, "You control a smart home."));
+
+        assertEquals("I'm not allowed to switch that.", answer);
+        AnthropicContentBlock result = (AnthropicContentBlock) sentMessages.get(1).getLast().content().getFirst();
+        assertEquals(Boolean.TRUE, result.isError());
+        assertTrue(Objects.requireNonNull(result.content()).contains("read-only"));
     }
 
     @Test

@@ -40,7 +40,6 @@ import org.openhab.core.i18n.TranslationProvider;
 import org.openhab.core.voice.text.HumanLanguageInterpreter;
 import org.openhab.core.voice.text.InterpretationException;
 import org.openhab.core.voice.text.InterpreterContext;
-import org.openhab.core.voice.text.UnrecoverableInterpretationException;
 import org.openhab.core.voice.text.conversation.Conversation;
 import org.openhab.core.voice.text.conversation.ConversationException;
 import org.openhab.core.voice.text.conversation.ConversationRole;
@@ -77,7 +76,7 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
     private static final String DEFAULT_ERROR_MISSING_CONFIG = "Cannot interpret due to missing configuration.";
     private static final String DEFAULT_ERROR_TECHNICAL_PROBLEM = "Cannot interpret due to a technical problem.";
     private static final String DEFAULT_ERROR_REFUSAL = "Sorry, I can't help with that request.";
-    private static final String DEFAULT_ERROR_API = "Cannot interpret, the Anthropic API returned an error: {0}";
+    private static final String DEFAULT_ERROR_API = "Sorry, I can't answer right now. The request to Claude failed, the details are in the openHAB log and on the Claude account Thing.";
     private static final String DEFAULT_ERROR_TIMEOUT = "Cannot interpret, the answer took too long.";
     private static final String TOOL_GUIDANCE = """
             You have tools available to interact with the smart home. Use them when appropriate.
@@ -285,16 +284,21 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         return results;
     }
 
-    private AnthropicToolResult execute(@Nullable LLMTool tool, String name, Map<String, Object> params, Locale locale)
-            throws UnrecoverableInterpretationException {
+    private AnthropicToolResult execute(@Nullable LLMTool tool, String name, Map<String, Object> params,
+            Locale locale) {
         if (tool == null) {
             return AnthropicToolResult.error("Tool " + name + " not found");
         }
         try {
             return new AnthropicToolResult(tool.call(params, locale), false);
         } catch (UnrecoverableLLMToolException e) {
-            throw new UnrecoverableInterpretationException("Execution of tool " + name + " failed: " + e.getMessage(),
-                    e);
+            // Core raises this for a read-only or unknown Item to stop the interpretation. Ending with a technical
+            // error leaves the user without an explanation, so the model is told to give one instead.
+            logger.debug("Tool {} refused the call: {}", name, e.getMessage());
+            return AnthropicToolResult.error("Not possible: " + e.getMessage()
+                    + ". Do not repeat this call. If the Item "
+                    + "was not found, you may look up its correct name; otherwise tell the user briefly, e.g. that "
+                    + "voice control is not allowed for it.");
         } catch (LLMToolException e) {
             return AnthropicToolResult.error(String.valueOf(e.getMessage()));
         }
@@ -329,20 +333,23 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
     }
 
     /**
-     * Reports a failed request on the Thing and turns it into an answer for the user: the API's own error message
-     * (for example an exhausted credit balance) tells the user what to fix, unlike a generic technical problem.
+     * Reports a failed request on the Thing and turns it into a short answer for the user.
+     * <p>
+     * The API's error message is meant for the administrator, not to be read out by a voice assistant: it goes to the
+     * log and to the Thing status, where it tells what to fix (for example an exhausted credit balance).
      */
     private InterpretationException requestFailed(AnthropicHandler anthropicHandler, Locale locale,
             AnthropicApiException e) {
-        logger.debug("Request to Anthropic failed: {}", e.getMessage());
-        anthropicHandler.reportRequestResult(e);
         String apiMessage = e.getApiMessage();
-        if (apiMessage == null) {
-            return technicalProblem(locale, e);
+        if (e.getHttpStatus() == 400) {
+            // a rejected request is either an account problem or a request this binding should not have built
+            logger.warn("Request to Anthropic was rejected: {}", apiMessage != null ? apiMessage : e.getMessage());
+        } else {
+            logger.debug("Request to Anthropic failed: {}", apiMessage != null ? apiMessage : e.getMessage());
         }
-        String text = i18nProvider.getText(bundle, ERROR_KEY_API, DEFAULT_ERROR_API, locale, apiMessage);
+        anthropicHandler.reportRequestResult(e);
         InterpretationException exception = new InterpretationException(
-                text != null ? text : DEFAULT_ERROR_API.replace("{0}", apiMessage));
+                message(ERROR_KEY_API, DEFAULT_ERROR_API, locale));
         exception.initCause(e);
         return exception;
     }

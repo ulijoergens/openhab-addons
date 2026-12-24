@@ -189,8 +189,10 @@ Scheduled commands are kept in memory: they are lost when openHAB or the add-on 
 At most 50 commands can be scheduled, at most 7 days ahead.
 The Item's voice permission is checked when a command is scheduled, and again when it is sent.
 
-If the Anthropic API rejects a request, for example because the account's credit balance is too low, the interpreter answers with the API's error message.
-The Thing then goes `OFFLINE` with that message, and returns to `ONLINE` with the next successful request.
+If the Anthropic API rejects a request, for example because the account's credit balance is too low, the interpreter answers with a short sentence that is suitable for voice output.
+The API's error message is logged, and the Thing goes `OFFLINE` with that message. It returns to `ONLINE` with the next successful request.
+
+If a tool refuses a call, for example a command to an Item that is read-only for voice control, the interpreter does not stop with an error. The model is told the call isn't possible and explains that to the user.
 
 For more information on human language interpreters, refer to the [Voice documentation](/docs/configuration/multimedia.html#human-language-interpreter).
 

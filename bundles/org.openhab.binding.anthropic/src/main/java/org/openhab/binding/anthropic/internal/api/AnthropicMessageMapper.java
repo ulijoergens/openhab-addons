@@ -200,8 +200,28 @@ public final class AnthropicMessageMapper {
         }
     }
 
+    /**
+     * Repairs the message sequence until it is stable.
+     * <p>
+     * Each repair can expose a new problem: dropping a leading assistant turn orphans the tool results that answered
+     * it, and dropping an emptied user turn can make an assistant turn lead again. The passes are repeated until no
+     * block is removed, which ends after at most one pass per message.
+     */
     private static List<AnthropicMessage> sanitize(List<AnthropicMessage> input) {
-        List<AnthropicMessage> messages = new ArrayList<>(input);
+        List<AnthropicMessage> messages = input;
+        int blocks;
+        do {
+            blocks = countBlocks(messages);
+            messages = mergeAndTrim(removeUnmatchedToolBlocks(mergeAndTrim(messages)));
+        } while (countBlocks(messages) != blocks);
+        return messages;
+    }
+
+    /**
+     * Removes tool calls not answered by the next user turn and tool results not answering the previous assistant
+     * turn.
+     */
+    private static List<AnthropicMessage> removeUnmatchedToolBlocks(List<AnthropicMessage> messages) {
         for (int i = 0; i < messages.size(); i++) {
             AnthropicMessage message = messages.get(i);
             if (ROLE_ASSISTANT.equals(message.role())) {
@@ -219,7 +239,13 @@ public final class AnthropicMessageMapper {
                         && !toolUseIds.contains(((AnthropicContentBlock) b).toolUseId()));
             }
         }
+        return messages;
+    }
 
+    /**
+     * Drops empty turns and leading non-user turns, and merges consecutive turns of the same role.
+     */
+    private static List<AnthropicMessage> mergeAndTrim(List<AnthropicMessage> messages) {
         List<AnthropicMessage> result = new ArrayList<>();
         for (AnthropicMessage message : messages) {
             if (message.content().isEmpty() || (result.isEmpty() && !ROLE_USER.equals(message.role()))) {
@@ -232,6 +258,10 @@ public final class AnthropicMessageMapper {
             }
         }
         return result;
+    }
+
+    private static int countBlocks(List<AnthropicMessage> messages) {
+        return messages.stream().mapToInt(m -> m.content().size()).sum();
     }
 
     private static Set<String> ids(AnthropicMessage message, String type) {

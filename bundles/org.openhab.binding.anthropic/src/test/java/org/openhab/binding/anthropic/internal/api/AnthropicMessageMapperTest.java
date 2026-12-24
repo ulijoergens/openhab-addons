@@ -121,6 +121,100 @@ public class AnthropicMessageMapperTest {
     }
 
     @Test
+    public void historyTrimmedBeforeAToolCallDropsTheWholeToolRound() {
+        // the conversation dropped the user message, keeping the tool call and its result (field-test failure:
+        // "unexpected tool_use_id found in tool_result blocks")
+        List<AnthropicMessage> messages = AnthropicMessageMapper
+                .toMessages(List.of(msg(10, ConversationRole.TOOL_CALL, call("Item State", "Lamp1", "toolu_1", null)),
+                        msg(11, ConversationRole.TOOL_RETURN, "ON"), msg(12, ConversationRole.OPENHAB, "It is on."),
+                        msg(13, ConversationRole.USER, "Switch it off")));
+
+        assertValidSequence(messages);
+        assertEquals(1, messages.size());
+        assertEquals("Switch it off", block(messages.getFirst(), 0).text());
+    }
+
+    @Test
+    public void historyTrimmedInsideSequentialToolCallsDropsTheRestOfTheRound() {
+        List<AnthropicMessage> messages = AnthropicMessageMapper
+                .toMessages(List.of(msg(20, ConversationRole.TOOL_RETURN, "Lamp1"),
+                        msg(21, ConversationRole.TOOL_CALL, call("Send Command", "Lamp1", "toolu_2", null)),
+                        msg(22, ConversationRole.TOOL_RETURN, "Done"),
+                        msg(23, ConversationRole.TOOL_CALL, call("Item State", "Lamp1", "toolu_3", null)),
+                        msg(24, ConversationRole.TOOL_RETURN, "ON"), msg(25, ConversationRole.OPENHAB, "Lamp1 is on."),
+                        msg(26, ConversationRole.USER, "Thanks")));
+
+        assertValidSequence(messages);
+        assertEquals(1, messages.size());
+        assertEquals("Thanks", block(messages.getFirst(), 0).text());
+    }
+
+    @Test
+    public void historyTrimmedInsideParallelToolCallsDropsTheRound() {
+        List<AnthropicMessage> messages = AnthropicMessageMapper
+                .toMessages(List.of(msg(30, ConversationRole.TOOL_CALL, call("Item State", "Lamp1", "toolu_1", null)),
+                        msg(31, ConversationRole.TOOL_RETURN, "ON"),
+                        msg(32, ConversationRole.TOOL_CALL, call("Item State", "Lamp2", "toolu_2", Boolean.TRUE)),
+                        msg(33, ConversationRole.TOOL_RETURN, "OFF"), msg(34, ConversationRole.OPENHAB, "One is on."),
+                        msg(35, ConversationRole.USER, "Which one?"), msg(36, ConversationRole.OPENHAB, "Lamp1."),
+                        msg(37, ConversationRole.USER, "Switch it off")));
+
+        assertValidSequence(messages);
+        assertEquals(List.of("user", "assistant", "user"), messages.stream().map(AnthropicMessage::role).toList());
+        assertEquals("Which one?", block(messages.getFirst(), 0).text());
+    }
+
+    @Test
+    public void everyCutOfALongHistoryGivesAValidSequence() {
+        List<Conversation.Message> full = new java.util.ArrayList<>();
+        int id = 0;
+        for (int round = 0; round < 4; round++) {
+            full.add(msg(id++, ConversationRole.USER, "Question " + round));
+            full.add(msg(id++, ConversationRole.TOOL_CALL, call("Item State", "A" + round, "toolu_a" + round, null)));
+            full.add(msg(id++, ConversationRole.TOOL_RETURN, "ON"));
+            full.add(msg(id++, ConversationRole.TOOL_CALL,
+                    call("Item State", "B" + round, "toolu_b" + round, Boolean.TRUE)));
+            full.add(msg(id++, ConversationRole.TOOL_RETURN, "OFF"));
+            full.add(msg(id++, ConversationRole.TOOL_CALL, call("Send Command", "C" + round, "toolu_c" + round, null)));
+            full.add(msg(id++, ConversationRole.TOOL_RETURN, "Done"));
+            full.add(msg(id++, ConversationRole.OPENHAB, "Answer " + round));
+        }
+        for (int cut = 0; cut < full.size(); cut++) {
+            assertValidSequence(AnthropicMessageMapper.toMessages(full.subList(cut, full.size())));
+        }
+    }
+
+    /**
+     * Checks the rules the Messages API enforces on a history: it starts with a user turn, roles alternate, every
+     * tool result answers a tool call of the previous turn and every tool call is answered by the next turn.
+     */
+    private static void assertValidSequence(List<AnthropicMessage> messages) {
+        if (messages.isEmpty()) {
+            return;
+        }
+        assertEquals("user", messages.getFirst().role());
+        for (int i = 0; i < messages.size(); i++) {
+            AnthropicMessage message = messages.get(i);
+            assertFalse(message.content().isEmpty());
+            if (i > 0) {
+                assertNotEquals(messages.get(i - 1).role(), message.role());
+            }
+            for (Object o : message.content()) {
+                AnthropicContentBlock b = (AnthropicContentBlock) o;
+                if (AnthropicContentBlock.TYPE_TOOL_RESULT.equals(b.type())) {
+                    AnthropicMessage previous = messages.get(i - 1);
+                    assertTrue(previous.content().stream().map(AnthropicContentBlock.class::cast)
+                            .anyMatch(p -> Objects.equals(p.id(), b.toolUseId())), "orphaned tool result");
+                } else if (AnthropicContentBlock.TYPE_TOOL_USE.equals(b.type())) {
+                    assertTrue(i + 1 < messages.size(), "unanswered tool call");
+                    assertTrue(messages.get(i + 1).content().stream().map(AnthropicContentBlock.class::cast)
+                            .anyMatch(n -> Objects.equals(n.toolUseId(), b.id())), "unanswered tool call");
+                }
+            }
+        }
+    }
+
+    @Test
     public void toolCallWithoutResultIsDropped() {
         List<AnthropicMessage> messages = AnthropicMessageMapper
                 .toMessages(List.of(msg(0, ConversationRole.USER, "Lamp on"),
