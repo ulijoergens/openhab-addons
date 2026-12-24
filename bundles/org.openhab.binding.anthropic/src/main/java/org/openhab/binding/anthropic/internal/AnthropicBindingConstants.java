@@ -41,4 +41,9 @@ public class AnthropicBindingConstants {
     public static final int DEFAULT_INTERPRETATION_TIMEOUT = 60;
     public static final String DEFAULT_SYSTEM_MESSAGE = "You are a helpful assistant.";
     public static final int DEFAULT_REQUEST_TIMEOUT = 60;
+
+    /** Trigger channel with the interpreter's status, e.g. that the model needs time to think. */
+    public static final String CHANNEL_STATUS = "status";
+    /** Fired on {@link #CHANNEL_STATUS} when a request is sent again with thinking. */
+    public static final String EVENT_THINKING = "THINKING";
 }

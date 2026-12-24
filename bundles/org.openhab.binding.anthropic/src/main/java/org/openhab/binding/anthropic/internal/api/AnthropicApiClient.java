@@ -117,6 +117,13 @@ public class AnthropicApiClient {
             return timeoutSeconds <= maxTimeoutSeconds ? this
                     : new Settings(model, maxTokens, effort, thinking, refusalFallback, maxTimeoutSeconds);
         }
+
+        /**
+         * @return these settings with adaptive thinking requested at the given effort
+         */
+        public Settings withThinking(String thinkingEffort) {
+            return new Settings(model, maxTokens, thinkingEffort, true, refusalFallback, timeoutSeconds);
+        }
     }
 
     /**

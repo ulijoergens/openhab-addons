@@ -41,7 +41,10 @@ Lower effort makes answers faster and cheaper, which suits most smart home comma
 
 ## Channels
 
-The `account` Thing comes with a single `chat` channel of type `chat` by default.
+The `account` Thing comes with a `chat` channel of type `chat` and a `status` trigger channel by default.
+
+The `status` trigger channel fires `THINKING:<conversation ID>` (or `THINKING` without a conversation ID) when the interpreter sends a request again with thinking because the model asked for time to think, so that a rule can tell the user to wait.
+It fires at most once per request.
 Additional channels can be added to the Thing, allowing different models and parameters for each channel.
 
 Channels of type `chat` take the following configuration parameters:
@@ -184,6 +187,10 @@ To block an Item for all interpreters, set its voice permission to read-only in 
 
 openHAB adds all Items the user can access to the system prompt, so with many Items each request is large.
 On large installations, consider a smaller model such as `claude-sonnet-5-5` or `claude-haiku-5-5` to reduce cost.
+
+When thinking is off, the model can call the built-in `request-thinking` tool if a request needs reasoning, calculation or planning.
+The request is then sent again with adaptive thinking at medium effort, and the interpretation may take up to 80 seconds.
+Simple requests stay as fast as before.
 
 ### Additional Tools
 

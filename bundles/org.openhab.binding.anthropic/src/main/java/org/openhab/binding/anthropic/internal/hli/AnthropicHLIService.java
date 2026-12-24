@@ -128,6 +128,17 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
     /** The core tool that sends commands; it is not exported as a constant. */
     static final String SEND_COMMAND_TOOL = "item-send-command";
     private static final Set<String> COMMAND_TOOLS = Set.of(SEND_COMMAND_TOOL, ItemScheduleCommandLLMTool.ID);
+    /** Name of the built-in tool the model calls when it needs to think; offered while thinking is off. */
+    static final String THINKING_TOOL = "request-thinking";
+    static final AnthropicTool THINKING_TOOL_DEFINITION = new AnthropicTool(THINKING_TOOL,
+            "Call this first, before anything else, if answering needs reasoning, calculation, planning or comparing "
+                    + "several things. Do not call it for simple commands or single state questions.",
+            Map.of("type", "object", "properties",
+                    Map.of("reason", Map.of("type", "string", "description", "Why thinking is needed, optional"))));
+    /** Effort of the thinking pass. */
+    static final String THINKING_EFFORT = "medium";
+    /** Total time an interpretation with a thinking pass may take. */
+    static final long THINKING_INTERPRETATION_TIMEOUT = 80;
     private static final int MAX_LISTED_DEVICES = 10;
 
     private final Logger logger = LoggerFactory.getLogger(AnthropicHLIService.class);
@@ -238,6 +249,15 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         Conversation conversation = interpreterContext.conversation();
         List<AnthropicTool> anthropicTools = AnthropicMessageMapper.toTools(tools);
         AnthropicApiClient.Settings settings = anthropicHandler.getSettings(null, null, null, null);
+        // Without thinking, the model can ask for it with a tool call; the request is then sent again with thinking.
+        // The tool stays offered in that pass, so that the cached tools and system prompt are reused.
+        boolean mayRequestThinking = !settings.thinking();
+        if (mayRequestThinking) {
+            anthropicTools = new ArrayList<>(anthropicTools);
+            anthropicTools.add(THINKING_TOOL_DEFINITION);
+        }
+        boolean thinkingPass = false;
+        long start = System.nanoTime();
         int maxTurns = config.maxModelTurns > 0 ? config.maxModelTurns : DEFAULT_MAX_MODEL_TURNS;
         // All model turns of one interpretation share this deadline, so that a voice command cannot block for the
         // request timeout times the number of turns.
@@ -282,6 +302,18 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             }
             List<JsonObject> content = response.contentOrEmpty();
             String stopReason = response.stopReason();
+            if (mayRequestThinking && !thinkingPass && AnthropicResponse.STOP_TOOL_USE.equals(stopReason)
+                    && callsTool(content, THINKING_TOOL)) {
+                // nothing of this response is kept or run: the same request is sent again, with thinking
+                thinkingPass = true;
+                String id = conversation.getId();
+                anthropicHandler.triggerStatus(id.isBlank() ? EVENT_THINKING : EVENT_THINKING + ":" + id);
+                settings = settings.withThinking(THINKING_EFFORT);
+                deadline = Math.max(deadline, start + TimeUnit.SECONDS.toNanos(THINKING_INTERPRETATION_TIMEOUT));
+                timeoutSeconds = Math.max(timeoutSeconds, THINKING_INTERPRETATION_TIMEOUT);
+                logger.debug("The model asked to think; sending the request again with thinking");
+                continue;
+            }
             messages.add(AnthropicMessage.of(AnthropicMessage.ROLE_ASSISTANT, content));
 
             addThinking(conversation, content, locale);
@@ -362,8 +394,17 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
     static @Nullable Integer previousAnswer(List<Conversation.Message> messages) {
         for (int i = messages.size() - 1; i > 0; i--) {
             if (messages.get(i).role() == ConversationRole.USER) {
-                Conversation.Message previous = messages.get(i - 1);
-                return previous.role() == ConversationRole.OPENHAB ? Integer.valueOf(previous.id()) : null;
+                // thinking and tool entries of the previous request lie between its answer and this request
+                for (int j = i - 1; j >= 0; j--) {
+                    ConversationRole role = messages.get(j).role();
+                    if (role == ConversationRole.OPENHAB) {
+                        return Integer.valueOf(messages.get(j).id());
+                    } else if (role != ConversationRole.THINKING && role != ConversationRole.TOOL_CALL
+                            && role != ConversationRole.TOOL_RETURN) {
+                        return null;
+                    }
+                }
+                return null;
             }
         }
         return null;
@@ -378,6 +419,12 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         }
         String last = answer.trim().substring(withoutLastQuestion(answer, locale).length());
         return GO_AHEAD.matcher(last).find() && !CHOICE.matcher(last).find() ? COMMANDS_FOR_GO_AHEAD : null;
+    }
+
+    private static boolean callsTool(List<JsonObject> content, String name) {
+        return content.stream()
+                .anyMatch(b -> AnthropicContentBlock.TYPE_TOOL_USE.equals(AnthropicResponse.stringField(b, "type"))
+                        && name.equals(AnthropicResponse.stringField(b, "name")));
     }
 
     private static boolean isCommandTool(String name) {
@@ -471,6 +518,12 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             }
             String id = AnthropicResponse.stringField(block, "id");
             String name = AnthropicResponse.stringField(block, "name");
+            if (THINKING_TOOL.equals(name)) {
+                // asked again while already thinking: not a tool of openHAB, so it is not recorded
+                results.add(AnthropicContentBlock.toolResult(id, "Thinking is already on. Continue with the request.",
+                        false));
+                continue;
+            }
             Map<String, Object> params = toParams(block.get("input"));
             LLMTool tool = tools.stream().filter(t -> AnthropicMessageMapper.toolName(t.getUID()).equals(name))
                     .findFirst().orElse(null);

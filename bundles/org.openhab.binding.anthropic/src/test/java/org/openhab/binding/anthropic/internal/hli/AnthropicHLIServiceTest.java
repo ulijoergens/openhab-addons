@@ -41,6 +41,7 @@ import org.openhab.binding.anthropic.internal.api.AnthropicLLMToolCall;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicContentBlock;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicMessage;
 import org.openhab.binding.anthropic.internal.api.dto.AnthropicResponse;
+import org.openhab.binding.anthropic.internal.api.dto.AnthropicTool;
 import org.openhab.core.i18n.TranslationProvider;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.ItemRegistry;
@@ -653,6 +654,106 @@ public class AnthropicHLIServiceTest {
     private void twoLights() {
         when(itemRegistry.get("Hall_Light")).thenReturn(new SwitchItem("Hall_Light"));
         when(itemRegistry.get("Kitchen_Light")).thenReturn(new SwitchItem("Kitchen_Light"));
+    }
+
+    private static final AnthropicApiClient.Settings NO_THINKING = new AnthropicApiClient.Settings("claude-haiku-5-5",
+            1000, "low", false, true, 120);
+    private final List<AnthropicApiClient.Settings> sentSettings = new ArrayList<>();
+    private final List<List<String>> sentToolNames = new ArrayList<>();
+
+    private static final String THINKING_CALL = "[{\"type\":\"tool_use\",\"id\":\"toolu_think\",\"name\":\""
+            + AnthropicHLIService.THINKING_TOOL + "\",\"input\":{}}]";
+
+    /**
+     * Without thinking: answers each request in turn with the given responses, recording what was sent.
+     */
+    private void respond(AnthropicResponse... responses) throws Exception {
+        when(handler.getSettings(any(), any(), any(), any())).thenReturn(NO_THINKING);
+        List<AnthropicResponse> remaining = new ArrayList<>(List.of(responses));
+        doAnswer(invocation -> {
+            List<AnthropicMessage> messages = invocation.getArgument(0);
+            List<AnthropicTool> anthropicTools = invocation.getArgument(1);
+            sentMessages.add(List.copyOf(messages));
+            sentToolNames.add(anthropicTools.stream().map(AnthropicTool::name).toList());
+            sentSettings.add(invocation.getArgument(4));
+            return remaining.removeFirst();
+        }).when(apiClient).sendMessages(anyList(), anyList(), anyString(), any(), any());
+    }
+
+    private static AnthropicResponse text(String text) {
+        return response("end_turn", "[{\"type\":\"text\",\"text\":\"" + text + "\"}]");
+    }
+
+    @Test
+    public void simpleRequestIsNotSentAgain() throws Exception {
+        respond(text("It is ten."));
+
+        assertEquals("It is ten.", command("What time is it?"));
+
+        assertEquals(1, sentMessages.size());
+        assertTrue(sentToolNames.getFirst().contains(AnthropicHLIService.THINKING_TOOL));
+        assertFalse(sentSettings.getFirst().thinking());
+        verify(handler, never()).triggerStatus(anyString());
+    }
+
+    @Test
+    public void requestForThinkingSendsTheRequestAgainWithThinking() throws Exception {
+        respond(response("tool_use", THINKING_CALL), text("About 150 km."));
+        chat = new Conversation("satellite");
+
+        assertEquals("About 150 km.", command("How far can the CLA drive?"));
+
+        verify(handler, times(1)).triggerStatus("THINKING:satellite");
+        assertEquals(2, sentMessages.size());
+        // the same request again: the call for thinking is neither sent nor recorded
+        assertEquals(sentMessages.get(0), sentMessages.get(1));
+        assertTrue(sentSettings.get(1).thinking());
+        assertEquals(AnthropicHLIService.THINKING_EFFORT, sentSettings.get(1).effort());
+        assertTrue(chat.getMessages().stream().noneMatch(m -> m.role() == ConversationRole.TOOL_CALL));
+    }
+
+    @Test
+    public void thinkingIsTriggeredOnlyOncePerRequest() throws Exception {
+        respond(response("tool_use", THINKING_CALL), response("tool_use", THINKING_CALL), text("Done."));
+
+        assertEquals("Done.", command("Plan the evening lights"));
+
+        verify(handler, times(1)).triggerStatus("THINKING");
+        assertEquals(3, sentMessages.size());
+        assertEquals("Thinking is already on. Continue with the request.", lastToolResult(sentMessages.get(2)));
+        assertTrue(chat.getMessages().stream().noneMatch(m -> m.role() == ConversationRole.TOOL_CALL));
+    }
+
+    @Test
+    public void thinkingExtendsTheInterpretationTimeout() throws Exception {
+        config.interpretationTimeout = 5;
+        respond(response("tool_use", THINKING_CALL), text("Done."));
+
+        command("Compare the energy of both cars");
+
+        assertTrue(sentSettings.get(0).timeoutSeconds() <= 5);
+        assertTrue(sentSettings.get(1).timeoutSeconds() > 60,
+                "the thinking pass may take up to " + AnthropicHLIService.THINKING_INTERPRETATION_TIMEOUT + " s");
+    }
+
+    @Test
+    public void confirmationAskedAfterThinkingWorks() throws Exception {
+        twoLights();
+        respond(response("tool_use", THINKING_CALL),
+                response("tool_use",
+                        "[{\"type\":\"thinking\",\"thinking\":\"Both lights.\",\"signature\":\"s\"},"
+                                + commandCalls("Hall_Light", "Kitchen_Light").substring(1)),
+                response("tool_use", commandCalls("Hall_Light", "Kitchen_Light")), text("Both are on."));
+
+        assertEquals("This would switch on 2 lights. Should I go ahead?",
+                command("Turn on the lights where we usually sit in the evening"));
+        assertEquals(List.of(), sentCommands);
+        // a summary of thinking may follow the question in the conversation
+        chat.addMessage(ConversationRole.THINKING, "Waiting for the user.");
+
+        command("Yes");
+
+        assertEquals(List.of("Hall_Light=ON", "Kitchen_Light=ON"), sentCommands);
     }
 
     @Test

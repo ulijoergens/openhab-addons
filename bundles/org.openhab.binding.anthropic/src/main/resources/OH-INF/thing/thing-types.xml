@@ -10,7 +10,12 @@
 
 		<channels>
 			<channel id="chat" typeId="chat"/>
+			<channel id="status" typeId="status-trigger"/>
 		</channels>
+
+		<properties>
+			<property name="thingTypeVersion">1</property>
+		</properties>
 
 		<config-description>
 			<parameter-group name="authentication">
@@ -122,6 +127,19 @@
 			</parameter>
 		</config-description>
 	</thing-type>
+
+	<channel-type id="status-trigger">
+		<kind>trigger</kind>
+		<label>Interpreter Status</label>
+		<description>Fires THINKING (or THINKING:&lt;conversation ID&gt;) when a request needs more time because the model
+			thinks
+			first.</description>
+		<event>
+			<options>
+				<option value="THINKING">Thinking</option>
+			</options>
+		</event>
+	</channel-type>
 
 	<channel-type id="chat">
 		<item-type>String</item-type>

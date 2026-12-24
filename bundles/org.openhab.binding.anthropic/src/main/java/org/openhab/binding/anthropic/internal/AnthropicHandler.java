@@ -235,4 +235,11 @@ public class AnthropicHandler extends BaseThingHandler {
     public Collection<Class<? extends ThingHandlerService>> getServices() {
         return List.of(AnthropicModelOptionProvider.class, AnthropicActions.class);
     }
+
+    /**
+     * Fires an event on the status trigger channel, for example {@link AnthropicBindingConstants#EVENT_THINKING}.
+     */
+    public void triggerStatus(String event) {
+        triggerChannel(new ChannelUID(getThing().getUID(), CHANNEL_STATUS), event);
+    }
 }
