@@ -33,7 +33,6 @@ public class AnthropicConfiguration {
     public int maxTokens = DEFAULT_MAX_TOKENS;
     public int maxModelTurns = DEFAULT_MAX_MODEL_TURNS;
     public int interpretationTimeout = DEFAULT_INTERPRETATION_TIMEOUT;
-    public int conversationMemory = DEFAULT_CONVERSATION_MEMORY;
     public boolean confirmMultipleDevices = true;
     public boolean blockUnlocking = true;
     public boolean thinking = true;

@@ -25,8 +25,8 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
  * The {@link CommandConfirmation} keeps the commands that the interpreter held back because they would control
  * several devices, until the user confirms them in a following request.
  * <p>
- * Pending commands are kept per conversation; requests without a stored conversation share the empty ID, like the
- * {@link ConversationMemory}. A confirmation must come from a later request than the one that held the commands
+ * Pending commands are kept per conversation; requests without a stored conversation share the empty ID. A
+ * confirmation must come from a later request than the one that held the commands
  * back, so that the model cannot confirm its own commands, and it expires after {@link #EXPIRY}.
  *
  * @author Uli Jörgens - Initial contribution

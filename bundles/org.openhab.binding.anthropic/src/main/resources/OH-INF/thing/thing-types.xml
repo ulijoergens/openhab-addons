@@ -81,14 +81,6 @@
 				<default>60</default>
 				<advanced>true</advanced>
 			</parameter>
-			<parameter name="conversationMemory" type="integer" groupName="hli" min="0" unit="s">
-				<label>Conversation Memory</label>
-				<description>How long in seconds the interpreter remembers earlier requests and answers for follow-up requests, when
-					the client does not name a conversation (voice dialogs, Siri shortcuts, plain REST calls). All such clients share
-					this memory. 0 disables it.</description>
-				<default>120</default>
-				<advanced>true</advanced>
-			</parameter>
 			<parameter name="confirmMultipleDevices" type="boolean" groupName="hli">
 				<label>Confirm Commands to Several Devices</label>
 				<description>Asks the user before sending commands that, within one request, would control more than one device,

@@ -39,7 +39,6 @@ public class AnthropicBindingConstants {
     public static final int DEFAULT_MAX_TOKENS = 16000;
     public static final int DEFAULT_MAX_MODEL_TURNS = 10;
     public static final int DEFAULT_INTERPRETATION_TIMEOUT = 60;
-    public static final int DEFAULT_CONVERSATION_MEMORY = 120;
     public static final String DEFAULT_SYSTEM_MESSAGE = "You are a helpful assistant.";
     public static final int DEFAULT_REQUEST_TIMEOUT = 60;
 }

@@ -22,7 +22,6 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -358,84 +357,6 @@ public class AnthropicHLIServiceTest {
             }
         }
         return texts;
-    }
-
-    @Test
-    public void followUpWithoutConversationGetsTheEarlierExchange() throws Exception {
-        answerWith("Which car do you mean, the CLA or the B250?", "The CLA is at 47 %.");
-
-        ask("", "What's the car doing?");
-        clock.advance(Duration.ofSeconds(30));
-        String answer = ask("", "The CLA.");
-
-        assertEquals("The CLA is at 47 %.", answer);
-        assertEquals(List.of("user: What's the car doing?", "assistant: Which car do you mean, the CLA or the B250?",
-                "user: The CLA."), texts(sentMessages.get(1)));
-    }
-
-    @Test
-    public void memoryIsForgottenAfterTheConfiguredTime() throws Exception {
-        config.conversationMemory = 60;
-        answerWith("Which car?", "What would you like to know about the CLA?");
-
-        ask("", "What's the car doing?");
-        clock.advance(Duration.ofSeconds(61));
-        ask("", "The CLA.");
-
-        assertEquals(List.of("user: The CLA."), texts(sentMessages.get(1)));
-    }
-
-    @Test
-    public void memoryCanBeDisabled() throws Exception {
-        config.conversationMemory = 0;
-        answerWith("Which car?", "What would you like to know about the CLA?");
-
-        ask("", "What's the car doing?");
-        ask("", "The CLA.");
-
-        assertEquals(List.of("user: The CLA."), texts(sentMessages.get(1)));
-    }
-
-    @Test
-    public void storedConversationsDoNotUseTheMemory() throws Exception {
-        answerWith("Which car?", "Hello.", "Which car?");
-
-        ask("", "What's the car doing?");
-        ask("chat", "Hi");
-        ask("", "The CLA.");
-
-        assertEquals(List.of("user: Hi"), texts(sentMessages.get(1)));
-        // the stored conversation's exchange is not added to the memory of unstored ones
-        assertEquals(List.of("user: What's the car doing?", "assistant: Which car?", "user: The CLA."),
-                texts(sentMessages.get(2)));
-    }
-
-    @Test
-    public void failedRequestsAreNotRemembered() throws Exception {
-        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any()))
-                .thenThrow(new AnthropicApiException("Overloaded", 529, "Overloaded"));
-        assertThrows(InterpretationException.class, () -> ask("", "Turn on the hall light"));
-
-        answerWith("Which device should I switch off?");
-        ask("", "Switch it off again.");
-
-        assertEquals(List.of("user: Switch it off again."), texts(sentMessages.getFirst()));
-    }
-
-    @Test
-    public void onlyTheLastExchangesAreRemembered() throws Exception {
-        String[] answers = new String[ConversationMemory.MAX_EXCHANGES + 2];
-        Arrays.fill(answers, "OK");
-        answerWith(answers);
-
-        for (int i = 0; i <= ConversationMemory.MAX_EXCHANGES; i++) {
-            ask("", "Request " + i);
-        }
-        ask("", "Last");
-
-        List<String> sent = texts(sentMessages.getLast());
-        assertEquals(2 * ConversationMemory.MAX_EXCHANGES + 1, sent.size());
-        assertEquals("user: Request 1", sent.getFirst());
     }
 
     private LLMTool commandTool() {

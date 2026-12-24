@@ -29,7 +29,6 @@ The `account` Thing requires an API key, which can be created in the [Claude Con
 | maxTokens              | integer | The maximum number of tokens to generate in a response, including thinking.                                                                   | 16000           | no       | yes      |
 | maxModelTurns          | integer | The maximum number of interaction turns with the model allowed in a single request to prevent infinite loops and excess resource usage.       | 10              | no       | yes      |
 | interpretationTimeout  | integer | The maximum time in seconds for answering one request to the human language interpreter, including all model turns and tool calls.            | 60              | no       | yes      |
-| conversationMemory     | integer | How long in seconds earlier requests and answers are remembered for follow-ups, when the client names no conversation. 0 disables it.         | 120             | no       | yes      |
 | confirmMultipleDevices | boolean | Asks before sending commands that would control more than one device in one request, counting every device of a group.                        | true            | no       | yes      |
 | blockUnlocking         | boolean | Refuses commands that could open or unlock doors, locks, gates and garage doors; locking and closing stay allowed.                            | true            | no       | yes      |
 | thinking               | boolean | Lets the model think before it answers. Turn it off for faster answers, and for older models without adaptive thinking, such as Haiku 4.5.    | true            | no       | yes      |
@@ -166,10 +165,9 @@ The interpreter lets Claude use the tools openHAB provides, for example to find 
 When thinking is enabled, a summary of the model's reasoning is added to the conversation.
 Turning `thinking` off makes answers to simple requests faster, at the price of less care with complicated ones; models that always think, such as Claude Opus 5.5, ignore the setting.
 Requests use prompt caching, which lowers the cost of repeated requests with the same system prompt and tools, also across conversations and voice satellites.
-Clients that name a conversation, such as the Main UI chat, keep their history in openHAB.
-Voice dialogs, Siri shortcuts and plain REST calls name none, so the interpreter remembers their last requests and answers itself, for the time set in `conversationMemory`.
-This lets a follow-up such as "switch it off again" or the answer to a question such as "Which car?" work.
-All clients without a conversation share this memory.
+The interpreter keeps no history of its own: follow-ups such as "switch it off again" or the answer to a question such as "Which car?" only work within a conversation that openHAB keeps.
+openHAB keeps the history of the Main UI chat and of each voice dialog, for example a voice satellite, until the dialog or openHAB restarts.
+Clients that call the REST API, such as Siri shortcuts or scripts, have to name a conversation, for example `/rest/voice/interpreters?conversation=siri-uli`; without one, every request starts from scratch.
 
 With `confirmMultipleDevices`, the interpreter holds back commands that would control more than one device within one request, counting every device of a group, and asks first.
 openHAB words the question from the held back commands, for example "This would switch off 8 lights. Should I go ahead?", so that a "yes" can only send what was asked about.

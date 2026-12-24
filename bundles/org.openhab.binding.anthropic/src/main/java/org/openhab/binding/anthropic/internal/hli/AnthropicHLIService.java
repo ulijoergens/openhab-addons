@@ -16,7 +16,6 @@ import static org.openhab.binding.anthropic.internal.AnthropicBindingConstants.*
 
 import java.text.BreakIterator;
 import java.time.Clock;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -138,7 +137,6 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
     private final TranslationProvider i18nProvider;
     private final Bundle bundle;
     private final ItemRegistry itemRegistry;
-    private final ConversationMemory memory;
     private final CommandConfirmation confirmation;
     private final AccessDevicePolicy accessPolicy;
     private final AtomicLong requestCounter = new AtomicLong();
@@ -154,7 +152,6 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         this.i18nProvider = i18nProvider;
         this.itemRegistry = itemRegistry;
         this.bundle = bundle;
-        this.memory = new ConversationMemory(clock);
         this.confirmation = new CommandConfirmation(clock);
         this.accessPolicy = new AccessDevicePolicy(itemRegistry);
     }
@@ -249,19 +246,10 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                 : DEFAULT_INTERPRETATION_TIMEOUT;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
 
-        // openHAB does not store a conversation without an ID; the binding's own memory then gives follow-up
-        // requests their context.
-        boolean unstored = conversation.getId().isBlank();
-        List<Conversation.Message> history = conversation.getMessages();
-        if (unstored) {
-            history = new ArrayList<>(memory.recall(Duration.ofSeconds(Math.max(config.conversationMemory, 0))));
-            history.addAll(conversation.getMessages());
-        }
-
         // The history is converted once and then only appended to: this keeps the request prefix stable for
         // prompt caching, and keeps this turn's signed thinking blocks valid even if the conversation drops
         // old messages in the meantime.
-        List<AnthropicMessage> messages = AnthropicMessageMapper.toMessages(history);
+        List<AnthropicMessage> messages = AnthropicMessageMapper.toMessages(conversation.getMessages());
         if (messages.isEmpty() || !AnthropicMessage.ROLE_USER.equals(messages.getLast().role())) {
             logger.warn("Cannot interpret: conversation does not end with a user message");
             throw technicalProblem(locale, null);
@@ -288,7 +276,7 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             } catch (AnthropicApiException e) {
                 if (question != null) {
                     logger.debug("Could not check the question for commands: {}", e.getMessage());
-                    return finish(conversation, unstored, question, locale);
+                    return finish(conversation, question, locale);
                 }
                 throw requestFailed(anthropicHandler, locale, e);
             }
@@ -318,17 +306,16 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                         if (ANNOUNCEMENT.matcher(lead).find()) {
                             lead = ""; // openHAB's question says the same
                         }
-                        return finish(conversation, unstored, (lead + " " + confirmationQuestion(held, locale)).trim(),
-                                locale);
+                        return finish(conversation, (lead + " " + confirmationQuestion(held, locale)).trim(), locale);
                     } else if (question != null) {
-                        return finish(conversation, unstored, question, locale);
+                        return finish(conversation, question, locale);
                     }
                 }
             } else if (AnthropicResponse.STOP_PAUSE_TURN.equals(stopReason)) {
                 // the API paused a long turn; sending the conversation again lets the model continue it
                 continue;
             } else if (question != null) {
-                return finish(conversation, unstored, question, locale);
+                return finish(conversation, question, locale);
             } else {
                 String text = response.getText();
                 if (AnthropicResponse.STOP_REFUSAL.equals(stopReason) && (text == null || text.isBlank())) {
@@ -350,22 +337,18 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                         continue;
                     }
                 }
-                return finish(conversation, unstored, text, locale);
+                return finish(conversation, text, locale);
             }
         }
         if (question != null) {
-            return finish(conversation, unstored, question, locale);
+            return finish(conversation, question, locale);
         }
         logger.warn("Cannot interpret: model turn limit exceeded (max {} turns)", maxTurns);
         throw technicalProblem(locale, null);
     }
 
-    private String finish(Conversation conversation, boolean unstored, String answer, Locale locale)
-            throws InterpretationException {
+    private String finish(Conversation conversation, String answer, Locale locale) throws InterpretationException {
         addMessage(conversation, ConversationRole.OPENHAB, answer, locale);
-        if (unstored) {
-            memory.remember(conversation.getMessages());
-        }
         return answer;
     }
 
