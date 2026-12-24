@@ -16,13 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -74,32 +68,6 @@ public class AnthropicHLIServiceTest {
     private final List<List<AnthropicMessage>> sentMessages = new ArrayList<>();
     private final List<Map<String, Object>> toolCalls = new ArrayList<>();
 
-    private final MutableClock clock = new MutableClock();
-    private final AnthropicConfiguration config = new AnthropicConfiguration();
-
-    private static class MutableClock extends Clock {
-        private Instant now = Instant.parse("2026-12-22T16:00:00Z");
-
-        void advance(Duration duration) {
-            now = now.plus(duration);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(@Nullable ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return now;
-        }
-    }
-
     private static <T> T typedMock(Class<T> clazz) {
         return Objects.requireNonNull(mock(clazz));
     }
@@ -114,7 +82,7 @@ public class AnthropicHLIServiceTest {
         apiClient = typedMock(AnthropicApiClient.class);
         handler = typedMock(AnthropicHandler.class);
         when(handler.getApiClient()).thenReturn(apiClient);
-        when(handler.getAnthropicConfiguration()).thenReturn(config);
+        when(handler.getAnthropicConfiguration()).thenReturn(new AnthropicConfiguration());
         when(handler.getSettings(any(), any(), any(), any())).thenReturn(SETTINGS);
 
         TranslationProvider i18n = typedMock(TranslationProvider.class);
@@ -127,7 +95,7 @@ public class AnthropicHLIServiceTest {
         when(thing.getLabel()).thenReturn("Claude");
         when(handler.getThing()).thenReturn(thing);
 
-        service = new AnthropicHLIService(handler, i18n, context.getBundle(), clock);
+        service = new AnthropicHLIService(handler, i18n, context.getBundle());
     }
 
     private LLMTool stateTool() {
@@ -323,111 +291,5 @@ public class AnthropicHLIServiceTest {
 
         verify(apiClient).sendMessages(anyList(), anyList(), eq("You control a smart home."),
                 eq("Your location (item name): LivingRoom"), any());
-    }
-
-    private void answerWith(String... answers) throws Exception {
-        List<String> remaining = new ArrayList<>(List.of(answers));
-        doAnswer(invocation -> {
-            List<AnthropicMessage> messages = invocation.getArgument(0);
-            sentMessages.add(List.copyOf(messages));
-            return response("end_turn", "[{\"type\":\"text\",\"text\":\"" + remaining.removeFirst() + "\"}]");
-        }).when(apiClient).sendMessages(anyList(), anyList(), anyString(), any(), any());
-    }
-
-    private String ask(String conversationId, String text) throws Exception {
-        Conversation conversation = new Conversation(conversationId);
-        conversation.addMessage(ConversationRole.USER, text);
-        return service.interpret(Locale.ENGLISH,
-                new InterpreterContext(conversation, List.of(), null, "You control a smart home."));
-    }
-
-    private static List<String> texts(List<AnthropicMessage> messages) {
-        List<String> texts = new ArrayList<>();
-        for (AnthropicMessage message : messages) {
-            for (Object block : message.content()) {
-                if (block instanceof AnthropicContentBlock contentBlock && contentBlock.text() != null) {
-                    texts.add(message.role() + ": " + contentBlock.text());
-                }
-            }
-        }
-        return texts;
-    }
-
-    @Test
-    public void followUpWithoutConversationGetsTheEarlierExchange() throws Exception {
-        answerWith("Which car do you mean, the CLA or the B250?", "The CLA is at 47 %.");
-
-        ask("", "What's the car doing?");
-        clock.advance(Duration.ofSeconds(30));
-        String answer = ask("", "The CLA.");
-
-        assertEquals("The CLA is at 47 %.", answer);
-        assertEquals(List.of("user: What's the car doing?", "assistant: Which car do you mean, the CLA or the B250?",
-                "user: The CLA."), texts(sentMessages.get(1)));
-    }
-
-    @Test
-    public void memoryIsForgottenAfterTheConfiguredTime() throws Exception {
-        config.conversationMemory = 60;
-        answerWith("Which car?", "What would you like to know about the CLA?");
-
-        ask("", "What's the car doing?");
-        clock.advance(Duration.ofSeconds(61));
-        ask("", "The CLA.");
-
-        assertEquals(List.of("user: The CLA."), texts(sentMessages.get(1)));
-    }
-
-    @Test
-    public void memoryCanBeDisabled() throws Exception {
-        config.conversationMemory = 0;
-        answerWith("Which car?", "What would you like to know about the CLA?");
-
-        ask("", "What's the car doing?");
-        ask("", "The CLA.");
-
-        assertEquals(List.of("user: The CLA."), texts(sentMessages.get(1)));
-    }
-
-    @Test
-    public void storedConversationsDoNotUseTheMemory() throws Exception {
-        answerWith("Which car?", "Hello.", "Which car?");
-
-        ask("", "What's the car doing?");
-        ask("chat", "Hi");
-        ask("", "The CLA.");
-
-        assertEquals(List.of("user: Hi"), texts(sentMessages.get(1)));
-        // the stored conversation's exchange is not added to the memory of unstored ones
-        assertEquals(List.of("user: What's the car doing?", "assistant: Which car?", "user: The CLA."),
-                texts(sentMessages.get(2)));
-    }
-
-    @Test
-    public void failedRequestsAreNotRemembered() throws Exception {
-        when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any()))
-                .thenThrow(new AnthropicApiException("Overloaded", 529, "Overloaded"));
-        assertThrows(InterpretationException.class, () -> ask("", "Turn on the hall light"));
-
-        answerWith("Which device should I switch off?");
-        ask("", "Switch it off again.");
-
-        assertEquals(List.of("user: Switch it off again."), texts(sentMessages.getFirst()));
-    }
-
-    @Test
-    public void onlyTheLastExchangesAreRemembered() throws Exception {
-        String[] answers = new String[ConversationMemory.MAX_EXCHANGES + 2];
-        Arrays.fill(answers, "OK");
-        answerWith(answers);
-
-        for (int i = 0; i <= ConversationMemory.MAX_EXCHANGES; i++) {
-            ask("", "Request " + i);
-        }
-        ask("", "Last");
-
-        List<String> sent = texts(sentMessages.getLast());
-        assertEquals(2 * ConversationMemory.MAX_EXCHANGES + 1, sent.size());
-        assertEquals("user: Request 1", sent.getFirst());
     }
 }

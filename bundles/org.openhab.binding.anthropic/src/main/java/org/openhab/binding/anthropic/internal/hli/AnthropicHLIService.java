@@ -14,8 +14,6 @@ package org.openhab.binding.anthropic.internal.hli;
 
 import static org.openhab.binding.anthropic.internal.AnthropicBindingConstants.*;
 
-import java.time.Clock;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -94,17 +92,11 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
     private final AnthropicHandler handler;
     private final TranslationProvider i18nProvider;
     private final Bundle bundle;
-    private final ConversationMemory memory;
 
     public AnthropicHLIService(AnthropicHandler handler, TranslationProvider i18nProvider, Bundle bundle) {
-        this(handler, i18nProvider, bundle, Clock.systemUTC());
-    }
-
-    AnthropicHLIService(AnthropicHandler handler, TranslationProvider i18nProvider, Bundle bundle, Clock clock) {
         this.handler = handler;
         this.i18nProvider = i18nProvider;
         this.bundle = bundle;
-        this.memory = new ConversationMemory(clock);
     }
 
     @Override
@@ -197,19 +189,10 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                 : DEFAULT_INTERPRETATION_TIMEOUT;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
 
-        // openHAB does not store a conversation without an ID; the binding's own memory then gives follow-up
-        // requests their context.
-        boolean unstored = conversation.getId().isBlank();
-        List<Conversation.Message> history = conversation.getMessages();
-        if (unstored) {
-            history = new ArrayList<>(memory.recall(Duration.ofSeconds(Math.max(config.conversationMemory, 0))));
-            history.addAll(conversation.getMessages());
-        }
-
         // The history is converted once and then only appended to: this keeps the request prefix stable for
         // prompt caching, and keeps this turn's signed thinking blocks valid even if the conversation drops
         // old messages in the meantime.
-        List<AnthropicMessage> messages = AnthropicMessageMapper.toMessages(history);
+        List<AnthropicMessage> messages = AnthropicMessageMapper.toMessages(conversation.getMessages());
         if (messages.isEmpty() || !AnthropicMessage.ROLE_USER.equals(messages.getLast().role())) {
             logger.warn("Cannot interpret: conversation does not end with a user message");
             throw technicalProblem(locale, null);
@@ -253,9 +236,6 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                     logger.debug("Response was cut off at the maximum number of tokens");
                 }
                 addMessage(conversation, ConversationRole.OPENHAB, text, locale);
-                if (unstored) {
-                    memory.remember(conversation.getMessages());
-                }
                 return text;
             }
         }

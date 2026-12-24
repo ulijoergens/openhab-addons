@@ -29,7 +29,6 @@ The `account` Thing requires an API key, which can be created in the [Claude Con
 | maxTokens             | integer | The maximum number of tokens to generate in a response, including thinking.                                                                   | 16000           | no       | yes      |
 | maxModelTurns         | integer | The maximum number of interaction turns with the model allowed in a single request to prevent infinite loops and excess resource usage.       | 10              | no       | yes      |
 | interpretationTimeout | integer | The maximum time in seconds for answering one request to the human language interpreter, including all model turns and tool calls.            | 60              | no       | yes      |
-| conversationMemory    | integer | How long in seconds earlier requests and answers are remembered for follow-ups, when the client names no conversation. 0 disables it.         | 120             | no       | yes      |
 | thinking              | boolean | Requests adaptive thinking with a summary of the model's reasoning. Disable it for older models without adaptive thinking, such as Haiku 4.5. | true            | no       | yes      |
 | refusalFallback       | boolean | When the model declines a request for safety reasons, lets the API retry it on a fallback model. Models that don't accept it are detected.    | true            | no       | yes      |
 | requestTimeout        | integer | Timeout in seconds for API requests.                                                                                                          | 60              | no       | yes      |
@@ -168,18 +167,13 @@ On large installations, consider a smaller model such as `claude-sonnet-5-5` or 
 
 ### Conversation History
 
-The interpreter uses openHAB's conversation history, like the other LLM add-ons.
-It reads the history from the conversation openHAB passes with each request, and adds its thinking summaries, tool calls, tool results and answers to it.
-openHAB stores a conversation when the client names one, for example the Main UI chat, so the history survives between requests and restarts.
+The interpreter keeps no history of its own; it uses openHAB's conversation, like the other LLM add-ons.
+With each request it reads the history from the conversation openHAB passes, and adds its thinking summaries, tool calls, tool results and answers to it.
+How long that history lasts depends on the client:
 
-openHAB does not store conversations without an ID.
-Voice dialogs, Siri shortcuts and plain REST calls to `/rest/voice/interpreters` usually name none, so each of their requests would start without history.
-Only for these requests, the interpreter keeps its own short memory of the last 10 requests and answers, for the time set in `conversationMemory` (2 minutes by default).
-This lets a follow-up such as "switch it off again", or the answer to a question such as "Which car?", work.
-The interpreter cannot tell these clients apart, so they all share this memory.
-Set `conversationMemory` to 0 to turn it off.
-A client that needs its own history should name a conversation, for example with the `conversation` parameter of the REST API.
-The memory is meant as a stopgap until openHAB keeps a history for voice dialogs itself.
+- A request that names a conversation, for example with the `conversation` parameter of `/rest/voice/interpreters`, uses a conversation that openHAB stores, so follow-ups work across requests and restarts.
+- A voice dialog without a conversation ID keeps its history in memory for as long as the dialog runs, so follow-ups such as "switch it off again" work within the dialog.
+- A single request without a conversation ID, such as a plain REST call or a Siri shortcut, starts without history. To ask follow-up questions, send a conversation ID with it.
 
 ### Additional Tools
 
