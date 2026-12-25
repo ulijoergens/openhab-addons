@@ -30,6 +30,7 @@ The `account` Thing requires an API key, which can be created in the [Claude Con
 | maxModelTurns          | integer | The maximum number of interaction turns with the model allowed in a single request to prevent infinite loops and excess resource usage.       | 10              | no       | yes      |
 | interpretationTimeout  | integer | The maximum time in seconds for answering one request to the human language interpreter, including all model turns and tool calls.            | 60              | no       | yes      |
 | confirmMultipleDevices | boolean | Asks before sending commands that would control more than one device in one request, counting every device of a group.                        | true            | no       | yes      |
+| confirmLightsAbove     | integer | Commands that only reach lights are sent without asking up to this number of lights; above it, or with other devices, the user is asked.      | 15              | no       | yes      |
 | blockUnlocking         | boolean | Refuses commands that could open or unlock doors, locks, gates and garage doors; locking and closing stay allowed.                            | true            | no       | yes      |
 | thinking               | boolean | Lets the model think before it answers. Turn it off for faster answers, and for older models without adaptive thinking, such as Haiku 4.5.    | true            | no       | yes      |
 | refusalFallback        | boolean | When the model declines a request for safety reasons, lets the API retry it on a fallback model. Models that don't accept it are detected.    | true            | no       | yes      |
@@ -176,6 +177,8 @@ With `confirmMultipleDevices`, the interpreter holds back commands that would co
 openHAB words the question from the held back commands, for example "This would switch off 8 lights. Should I go ahead?", so that a "yes" can only send what was asked about.
 If Claude asks whether to go ahead without naming the commands, the interpreter requests them from Claude first.
 This protects against misheard voice commands, such as "the whole light" instead of "the hall light", switching many devices.
+Commands that only reach lights are sent without asking up to `confirmLightsAbove` lights (15 by default), so that "turn off the Salon lights" works at once, while "the whole light" for the entire house still asks.
+A light is a switch, dimmer or color Item that is tagged or named as a light, or is in a switch, dimmer or color group named after lights; appliances such as a coffee maker never count.
 The confirmation must come with the next request ("Yes", but not another question) within 2 minutes; then Claude sends the same commands again.
 
 With `blockUnlocking`, the interpreter refuses any command that could open or unlock a door, lock, gate or garage door, so that a misheard sentence such as "Hey, open up!" cannot let anybody in.

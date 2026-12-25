@@ -53,6 +53,11 @@ class AccessDevicePolicy {
     private static final Set<String> EXCLUDED_TYPES = Set.of("Color", "Dimmer", "Image", "Player");
     private static final Set<String> LIGHT_TAGS = Set.of("light", "lightbulb", "lightstripe");
     private static final Set<String> LIGHT_WORDS = Set.of("light", "lights", "lamp", "spot", "spots", "bulb");
+    private static final Set<String> LIGHT_TYPES = Set.of("Switch", "Dimmer", "Color");
+    // appliances on a switch are no lights, even if they are tagged or grouped as such by mistake
+    private static final Set<String> APPLIANCE_WORDS = Set.of("coffee", "coffeemaker", "coffeemachine", "espresso",
+            "kettle", "toaster", "oven", "microwave", "dishwasher", "dryer", "washing", "fridge", "freezer", "tv",
+            "printer", "pump", "heater", "vacuum");
     private static final Set<String> CLOSING_COMMANDS = Set.of("DOWN", "CLOSE", "CLOSED", "LOCK", "STOP");
     private static final int MAX_GROUP_DEPTH = 10;
 
@@ -121,6 +126,40 @@ class AccessDevicePolicy {
 
     boolean isLight(Item item) {
         return hasTagOrWord(item, LIGHT_TAGS, LIGHT_WORDS);
+    }
+
+    /**
+     * Returns whether a device is a light that may be switched together with other lights without asking: a switch,
+     * dimmer or color Item that is tagged or named as a light, or is in a light group (a switch, dimmer or color group
+     * named after lights, such as "Kitchen Lights"). Appliances such as a coffee maker never count.
+     */
+    boolean isSwitchableLight(Item item) {
+        if (item instanceof GroupItem || !LIGHT_TYPES.contains(item.getType())) {
+            return false;
+        }
+        Set<String> words = words(item);
+        if (words.stream().anyMatch(APPLIANCE_WORDS::contains) && words.stream().noneMatch(LIGHT_WORDS::contains)) {
+            return false;
+        }
+        return "Color".equals(item.getType()) || isLight(item) || isInLightGroup(item);
+    }
+
+    private boolean isInLightGroup(Item item) {
+        Deque<String> pending = new ArrayDeque<>(item.getGroupNames());
+        Set<String> visited = new HashSet<>();
+        while (!pending.isEmpty() && visited.size() < MAX_GROUP_DEPTH * 10) {
+            String name = pending.removeFirst();
+            if (!visited.add(name) || !(itemRegistry.get(name) instanceof GroupItem group)) {
+                continue;
+            }
+            Item base = group.getBaseItem();
+            if (base != null && LIGHT_TYPES.contains(base.getType())
+                    && words(group).stream().anyMatch(Set.of("light", "lights")::contains)) {
+                return true;
+            }
+            pending.addAll(group.getGroupNames());
+        }
+        return false;
     }
 
     boolean isAccessDevice(Item item) {

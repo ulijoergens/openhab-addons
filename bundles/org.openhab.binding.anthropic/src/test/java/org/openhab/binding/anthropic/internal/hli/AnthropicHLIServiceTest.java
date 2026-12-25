@@ -481,8 +481,7 @@ public class AnthropicHLIServiceTest {
     public void commandsToSeveralDevicesWaitForConfirmation() throws Exception {
         modelSends(commandCalls("Hall_Light", "Kitchen_Light"));
 
-        when(itemRegistry.get("Hall_Light")).thenReturn(new SwitchItem("Hall_Light"));
-        when(itemRegistry.get("Kitchen_Light")).thenReturn(new SwitchItem("Kitchen_Light"));
+        twoLights();
 
         assertEquals("This would switch on 2 lights. Should I go ahead?",
                 command("Turn on the hall and kitchen lights"));
@@ -651,9 +650,111 @@ public class AnthropicHLIServiceTest {
         assertEquals(List.of("Hall_Light=ON", "Kitchen_Light=ON"), sentCommands);
     }
 
+    /** Two lights that need a confirmation, as with any two devices. */
     private void twoLights() {
+        config.confirmLightsAbove = 1;
         when(itemRegistry.get("Hall_Light")).thenReturn(new SwitchItem("Hall_Light"));
         when(itemRegistry.get("Kitchen_Light")).thenReturn(new SwitchItem("Kitchen_Light"));
+    }
+
+    private String[] lights(int count) {
+        String[] names = new String[count];
+        for (int i = 0; i < count; i++) {
+            names[i] = "Light_" + (i + 1);
+            when(itemRegistry.get(names[i])).thenReturn(new SwitchItem(names[i]));
+        }
+        return names;
+    }
+
+    private void device(String name) {
+        when(itemRegistry.get(name)).thenReturn(new SwitchItem(name));
+    }
+
+    @Test
+    public void fifteenLightsAreSwitchedWithoutAsking() throws Exception {
+        modelSends(commandCalls(lights(15)));
+
+        command("Turn on the lights downstairs");
+
+        assertEquals(15, sentCommands.size());
+    }
+
+    @Test
+    public void sixteenLightsWaitForConfirmation() throws Exception {
+        modelSends(commandCalls(lights(16)));
+
+        assertEquals("This would switch on 16 lights. Should I go ahead?", command("Turn on all lights"));
+        assertEquals(List.of(), sentCommands);
+    }
+
+    @Test
+    public void twoLightsAreSwitchedWithoutAsking() throws Exception {
+        modelSends(commandCalls(lights(2)));
+
+        command("Turn on the kitchen lights");
+
+        assertEquals(List.of("Light_1=ON", "Light_2=ON"), sentCommands);
+    }
+
+    @Test
+    public void lightAndAnotherDeviceWaitForConfirmation() throws Exception {
+        String[] light = lights(1);
+        device("Kitchen_Fan");
+        modelSends(commandCalls(light[0], "Kitchen_Fan"));
+
+        assertEquals("This would switch on 2 devices. Should I go ahead?", command("Turn on the light and the fan"));
+        assertEquals(List.of(), sentCommands);
+    }
+
+    @Test
+    public void twoOtherDevicesWaitForConfirmation() throws Exception {
+        device("Kitchen_Fan");
+        device("Bathroom_Fan");
+        modelSends(commandCalls("Kitchen_Fan", "Bathroom_Fan"));
+
+        assertEquals("This would switch on 2 devices. Should I go ahead?", command("Turn on the fans"));
+        assertEquals(List.of(), sentCommands);
+    }
+
+    @Test
+    public void membersOfALightGroupAreLights() throws Exception {
+        GroupItem group = new GroupItem("gLights_Kitchen", new SwitchItem("base"));
+        for (String name : List.of("Kitchen_Switch_1", "Kitchen_Switch_2")) {
+            SwitchItem item = new SwitchItem(name);
+            item.addGroupName(group.getName());
+            group.addMember(item);
+            when(itemRegistry.get(name)).thenReturn(item);
+        }
+        when(itemRegistry.get(group.getName())).thenReturn(group);
+        modelSends(commandCalls(group.getName()));
+
+        command("Turn on the kitchen lights");
+
+        assertEquals(List.of("gLights_Kitchen=ON"), sentCommands);
+    }
+
+    @Test
+    public void coffeeMakerIsNoLightEvenInALightGroup() throws Exception {
+        GroupItem group = new GroupItem("gLights_Kitchen", new SwitchItem("base"));
+        for (String name : List.of("Kitchen_Sink_Switch_Lights", "Kitchen_Sink_Switch_Coffee")) {
+            SwitchItem item = new SwitchItem(name);
+            item.addGroupName(group.getName());
+            group.addMember(item);
+            when(itemRegistry.get(name)).thenReturn(item);
+        }
+        when(itemRegistry.get(group.getName())).thenReturn(group);
+        modelSends(commandCalls(group.getName()));
+
+        assertEquals("This would switch on 2 devices. Should I go ahead?", command("Turn on the kitchen lights"));
+        assertEquals(List.of(), sentCommands);
+    }
+
+    @Test
+    public void lightsNeedConfirmationWithoutTheirOwnLimit() throws Exception {
+        config.confirmLightsAbove = 0;
+        modelSends(commandCalls(lights(2)));
+
+        assertEquals("This would switch on 2 lights. Should I go ahead?", command("Turn on the kitchen lights"));
     }
 
     private static final AnthropicApiClient.Settings NO_THINKING = new AnthropicApiClient.Settings("claude-haiku-5-5",

@@ -93,6 +93,16 @@
 				<default>true</default>
 				<advanced>true</advanced>
 			</parameter>
+			<parameter name="confirmLightsAbove" type="integer" groupName="hli" min="0">
+				<label>Confirm Lights Above</label>
+				<description>Commands that only reach lights are sent without asking up to this number of lights, so that all
+					lights
+					of a room can be switched at once. Above it, and for anything that is not a light, the user is asked as
+					with
+					"Confirm Commands to Several Devices". Appliances such as a coffee maker never count as lights.</description>
+				<default>15</default>
+				<advanced>true</advanced>
+			</parameter>
 			<parameter name="blockUnlocking" type="boolean" groupName="hli">
 				<label>Block Unlocking</label>
 				<description>Refuses commands that could open or unlock doors, locks, gates and garage doors; locking and closing

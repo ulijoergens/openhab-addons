@@ -275,7 +275,7 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
         }
 
         CommandGuard guard = new CommandGuard(conversation.getId(), requestCounter.incrementAndGet(),
-                config.confirmMultipleDevices, config.blockUnlocking,
+                config.confirmMultipleDevices, config.confirmLightsAbove, config.blockUnlocking,
                 !conversation.getLastMessage().content().trim().endsWith("?"),
                 previousAnswer(conversation.getMessages()));
         boolean canCommand = tools.stream().anyMatch(t -> COMMAND_TOOLS.contains(t.getUID()));
@@ -578,14 +578,17 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
 
     /**
      * Holds back the commands of a response if, together with the commands already sent in the same request, they
-     * would control more than one device, until the user confirms them in a following request. Commands to a group
-     * count every device in it. This protects against misheard voice commands ("the whole light" instead of "the
+     * would control more than one device, until the user confirms them in a following request. Commands that only
+     * reach lights are held back only above a separate limit, so that the lights of a room can be switched at once.
+     * Commands to a group count every device in it. This protects against misheard voice commands ("the whole light"
+     * instead of "the
      * hall light") switching a whole house.
      */
     private class CommandGuard {
         private final String conversationId;
         private final long request;
         private final boolean enabled;
+        private final int lightsLimit;
         private final boolean blockUnlocking;
         private final boolean mayConfirm;
         private final @Nullable Integer previousAnswer;
@@ -596,8 +599,9 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
          * @param mayConfirm whether the user's request can be a confirmation; a question is none
          * @param previousAnswer the id of the answer right before the user's request, if any
          */
-        CommandGuard(String conversationId, long request, boolean enabled, boolean blockUnlocking, boolean mayConfirm,
-                @Nullable Integer previousAnswer) {
+        CommandGuard(String conversationId, long request, boolean enabled, int lightsLimit, boolean blockUnlocking,
+                boolean mayConfirm, @Nullable Integer previousAnswer) {
+            this.lightsLimit = lightsLimit;
             this.mayConfirm = mayConfirm;
             this.previousAnswer = previousAnswer;
             this.conversationId = conversationId;
@@ -644,6 +648,7 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
                 devices(itemName).forEach(device -> requested.put(device, command));
             }
             if (commands.isEmpty() || !holdAll && (!enabled || devices.size() <= 1
+                    || devices.size() <= lightsLimit && devices.stream().allMatch(this::isSwitchableLight)
                     || mayConfirm && confirmation.confirm(conversationId, commands, request, previousAnswer))) {
                 controlledDevices.addAll(devices);
                 return null;
@@ -675,6 +680,11 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
 
         private static String command(Map<String, Object> params) {
             return params.get("command") instanceof String s ? s.trim().toUpperCase(Locale.ROOT) : "";
+        }
+
+        private boolean isSwitchableLight(String device) {
+            Item item = itemRegistry.get(device);
+            return item != null && accessPolicy.isSwitchableLight(item);
         }
 
         private Set<String> devices(String itemName) {
