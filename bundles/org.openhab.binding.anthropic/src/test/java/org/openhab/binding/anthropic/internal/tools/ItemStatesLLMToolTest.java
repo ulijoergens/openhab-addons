@@ -1,0 +1,108 @@
+/*
+ * Copyright (c) 2010-2026 Contributors to the openHAB project
+ *
+ * See the NOTICE file(s) distributed with this work for additional
+ * information.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0
+ *
+ * SPDX-License-Identifier: EPL-2.0
+ */
+package org.openhab.binding.anthropic.internal.tools;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import java.time.ZoneOffset;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+
+import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.openhab.core.i18n.TimeZoneProvider;
+import org.openhab.core.items.GroupItem;
+import org.openhab.core.items.Item;
+import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.library.items.SwitchItem;
+import org.openhab.core.library.types.OnOffType;
+import org.openhab.core.voice.security.ItemPermission;
+import org.openhab.core.voice.security.ItemPermissionResolver;
+import org.openhab.core.voice.text.interpreter.llm.LLMToolException;
+
+/**
+ * Tests for {@link ItemStatesLLMTool}.
+ *
+ * @author Uli Jörgens - Initial contribution
+ */
+@NonNullByDefault
+public class ItemStatesLLMToolTest {
+    private final ItemRegistry itemRegistry = Objects.requireNonNull(mock(ItemRegistry.class));
+    private final ItemPermissionResolver permissions = Objects.requireNonNull(mock(ItemPermissionResolver.class));
+    private @NonNullByDefault({}) ItemStatesLLMTool tool;
+
+    private SwitchItem light(String name, String label, OnOffType state) {
+        SwitchItem item = new SwitchItem(name);
+        item.setLabel(label);
+        item.setState(state);
+        when(itemRegistry.get(name)).thenReturn(item);
+        return item;
+    }
+
+    @BeforeEach
+    public void setUp() {
+        TimeZoneProvider timeZoneProvider = Objects.requireNonNull(mock(TimeZoneProvider.class));
+        when(timeZoneProvider.getTimeZone()).thenReturn(ZoneOffset.UTC);
+        when(permissions.getPermission(any(Item.class))).thenReturn(ItemPermission.READ_WRITE);
+        tool = new ItemStatesLLMTool(itemRegistry, permissions, timeZoneProvider);
+    }
+
+    @Test
+    public void namedItemsAreReturnedInOneCall() throws Exception {
+        light("Kitchen_Light", "Kitchen Light", OnOffType.ON);
+        light("Hall_Light", "Hall Light", OnOffType.OFF);
+
+        String result = tool.call(Map.of("itemNames", "Kitchen_Light, Location.Hall_Light,Garage_Light"),
+                Locale.ENGLISH);
+
+        assertEquals("""
+                Kitchen_Light (Kitchen Light): ON
+                Hall_Light (Hall Light): OFF
+                Not found: Garage_Light""", result);
+    }
+
+    @Test
+    public void groupMembersAreFilteredByState() throws Exception {
+        GroupItem study = new GroupItem("Study");
+        GroupItem desk = new GroupItem("Desk");
+        desk.addMember(light("Desk_Lamp", "Desk lamp", OnOffType.ON));
+        study.addMember(desk);
+        study.addMember(light("Study_Spots", "Study Spots", OnOffType.ON));
+        study.addMember(light("Study_Ceiling", "Ceiling", OnOffType.OFF));
+        when(itemRegistry.get("Study")).thenReturn(study);
+
+        String result = tool.call(Map.of("group", "Study", "state", "on"), Locale.ENGLISH);
+
+        assertEquals("""
+                Desk_Lamp (Desk lamp): ON
+                Study_Spots (Study Spots): ON""", result);
+    }
+
+    @Test
+    public void inaccessibleItemsAreNotRevealed() throws Exception {
+        SwitchItem secret = light("Secret_Light", "Secret", OnOffType.ON);
+        when(permissions.getPermission(secret)).thenReturn(ItemPermission.NO_ACCESS);
+
+        assertEquals("No items found.\nNot found: Secret_Light",
+                tool.call(Map.of("itemNames", "Secret_Light"), Locale.ENGLISH));
+    }
+
+    @Test
+    public void itemsOrGroupAreRequired() {
+        assertThrows(LLMToolException.class, () -> tool.call(Map.of(), Locale.ENGLISH));
+    }
+}
