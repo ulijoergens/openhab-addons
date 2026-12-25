@@ -510,6 +510,7 @@
 /bundles/org.openhab.io.mcp/ @digitaldan
 /bundles/org.openhab.io.metrics/ @pravussum
 /bundles/org.openhab.io.neeo/ @morph166955
+/bundles/org.openhab.io.oidc/ @ulijoergens
 /bundles/org.openhab.io.openhabcloud/ @kaikreuzer
 /bundles/org.openhab.io.opentelemetry/ @florian-h05
 /bundles/org.openhab.io.yamlcomposer/ @jimtng

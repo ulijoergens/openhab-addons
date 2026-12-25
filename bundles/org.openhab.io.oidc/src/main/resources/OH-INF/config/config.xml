@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<config-description:config-descriptions
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:config-description="https://openhab.org/schemas/config-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/config-description/v1.0.0
+		https://openhab.org/schemas/config-description-1.0.0.xsd">
+	<config-description uri="io:oidc">
+		<parameter name="issuer" type="text" required="true">
+			<label>Issuer</label>
+			<description>The issuer URL of the identity provider, exactly as the provider states it, for example
+				https://kc.example.org/realms/home. It has to be an https URL.</description>
+		</parameter>
+		<parameter name="clientId" type="text" required="true">
+			<label>Client ID</label>
+			<description>The client ID of openHAB at the identity provider.</description>
+		</parameter>
+		<parameter name="redirectUri" type="text" required="true">
+			<label>Redirect URI</label>
+			<description>The address of openHAB as the browser reaches it, followed by /auth/oidc/callback. The identity provider
+				has to know the same address.</description>
+		</parameter>
+		<parameter name="providerName" type="text" required="false">
+			<label>Provider Name</label>
+			<description>The name on the login button.</description>
+			<default>Identity provider</default>
+		</parameter>
+		<parameter name="roleClaim" type="text" required="false">
+			<label>Role Claim</label>
+			<description>The claim of the ID token with the roles or groups of the user. A path with dots, such as
+				realm_access.roles, leads to a nested value.</description>
+			<default>groups</default>
+		</parameter>
+		<parameter name="adminValues" type="text" required="false" multiple="true">
+			<label>Administrator Values</label>
+			<description>Values of the role claim that make the user an administrator.</description>
+		</parameter>
+		<parameter name="userValues" type="text" required="false" multiple="true">
+			<label>User Values</label>
+			<description>Values of the role claim that make the user a regular user. Users without any matching value cannot sign
+				in.</description>
+		</parameter>
+		<parameter name="usernameClaim" type="text" required="false">
+			<label>User Name Claim</label>
+			<description>The claim of the ID token with the name for a new openHAB user.</description>
+			<default>preferred_username</default>
+		</parameter>
+		<parameter name="scopes" type="text" required="false" multiple="true">
+			<label>Additional Scopes</label>
+			<description>Scopes to request in addition to openid, for example groups.</description>
+		</parameter>
+		<parameter name="createUsers" type="boolean" required="false">
+			<label>Create Users</label>
+			<description>Create an openHAB user at the first login. If this is off, only users that were linked on the console
+				can sign in.</description>
+			<default>true</default>
+		</parameter>
+	</config-description>
+</config-description:config-descriptions>
