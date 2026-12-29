@@ -13,33 +13,38 @@
 package org.openhab.binding.anthropic.internal.tools;
 
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
+import org.openhab.core.items.ItemNotFoundException;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.transform.util.ItemDisplayStateUtil;
+import org.openhab.core.types.State;
 import org.openhab.core.voice.security.ItemPermission;
 import org.openhab.core.voice.security.ItemPermissionResolver;
 import org.openhab.core.voice.text.interpreter.llm.LLMTool;
 import org.openhab.core.voice.text.interpreter.llm.LLMToolException;
 import org.openhab.core.voice.text.interpreter.llm.LLMToolParam;
 import org.openhab.core.voice.text.interpreter.llm.LLMToolParamType;
+import org.openhab.core.voice.text.interpreter.llm.UnrecoverableLLMToolException;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 
 /**
- * The {@link ItemStatesLLMTool} returns the states of many Items in one call, so that a question such as "Which
- * lights are on?" does not need one model turn per Item.
+ * The {@link ItemStatesLLMTool} returns the states of several Items, or of the members of a group, in one call. It
+ * behaves like core's {@code item-get-state} tool in openHAB 5.4 (openhab-core #6180), so that this add-on works the
+ * same on openHAB 5.3, whose {@code item-get-state} only reads one Item.
  *
  * @author Uli Jörgens - Initial contribution
  */
@@ -47,7 +52,6 @@ import org.osgi.service.component.annotations.Reference;
 @Component(service = LLMTool.class, immediate = true)
 public class ItemStatesLLMTool implements LLMTool {
     public static final String ID = "item-get-states";
-    static final int MAX_ITEMS = 200;
 
     private final ItemRegistry itemRegistry;
     private final ItemPermissionResolver itemPermissionResolver;
@@ -69,109 +73,107 @@ public class ItemStatesLLMTool implements LLMTool {
 
     @Override
     public String getLabel(@Nullable Locale locale) {
-        return "Get States of Items";
+        return "Get States";
     }
 
     @Override
     public String getShortDescription(@Nullable Locale locale) {
-        return "Gets the states of several items, or of all members of a group, in one call.";
+        return "Returns current state of Item(s).";
     }
 
     @Override
     public String getDescription(@Nullable Locale locale) {
         return """
-                Gets the current states of several items in one call. Prefer it over getting states one by one \
-                when a question concerns more than one item, e.g. "Which lights are on?" or "Are all windows closed?".
-                Name the items, or a group (e.g. a location or equipment) whose direct members are returned; a \
-                nested group is returned as one entry with its combined state. An optional state filter returns only \
-                matching items.""";
+                Returns the current state of Item(s).
+                Item states can be retrieved by:
+                - Item name(s)
+                - Group name: returns members' states
+                Optionally, returned Item states can be filtered by a specified state.
+                """;
     }
 
     @Override
     public List<LLMToolParam> getParamDescriptions(@Nullable Locale locale) {
         return List.of(
-                new LLMToolParam("itemNames", LLMToolParamType.STRING,
-                        "Comma-separated names of the items, e.g. 'Kitchen_Light,Hall_Light'", List.of(), false),
-                new LLMToolParam("group", LLMToolParamType.STRING, "Name of a group item whose members are returned",
+                new LLMToolParam("itemNames", LLMToolParamType.STRING, "Comma-separated list of Item names", List.of(),
+                        false),
+                new LLMToolParam("groupName", LLMToolParamType.STRING, "Name of Group Item whose members to return",
                         List.of(), false),
-                new LLMToolParam("state", LLMToolParamType.STRING,
-                        "Only return items in this state, e.g. 'ON' or 'OPEN'", List.of(), false));
+                new LLMToolParam("stateFilter", LLMToolParamType.STRING,
+                        "Filter returned Items by this state, e.g. \"ON\", \"OPEN\"", List.of(), false));
     }
 
     @Override
     public String call(Map<String, Object> params, @Nullable Locale locale) throws LLMToolException {
-        String itemNames = params.get("itemNames") instanceof String s ? s : "";
-        String groupName = params.get("group") instanceof String s ? itemName(s) : "";
-        String stateFilter = params.get("state") instanceof String s ? s.trim() : "";
-        if (itemNames.isBlank() && groupName.isEmpty()) {
-            throw new LLMToolException("Either 'itemNames' or 'group' is required");
+        Object itemNamesObj = params.get("itemNames");
+        Object groupNameObj = params.get("groupName");
+        if (!(itemNamesObj instanceof String) && !(groupNameObj instanceof String)) {
+            throw new LLMToolException("Parameter 'itemNames' or 'groupName' must be specified.");
+        }
+        if (itemNamesObj instanceof String && groupNameObj instanceof String) {
+            throw new LLMToolException("Either parameter 'itemNames' or 'groupName' must be specified, but not both.");
         }
 
-        Set<Item> items = new LinkedHashSet<>();
-        List<String> notFound = new ArrayList<>();
-        for (String name : itemNames.split(",")) {
-            String itemName = itemName(name);
-            if (itemName.isEmpty()) {
-                continue;
+        String stateFilter = params.get("stateFilter") instanceof String stateFilterStr ? stateFilterStr : null;
+
+        List<Item> items = new ArrayList<>();
+        if (itemNamesObj instanceof String itemNamesStr) {
+            Set<String> itemNames = Arrays.stream(itemNamesStr.split(",")) //
+                    .map(String::trim) //
+                    .map(ItemStatesLLMTool::itemName) //
+                    .collect(Collectors.toCollection(LinkedHashSet::new)); // keeps the order
+            for (String itemName : itemNames) {
+                items.add(accessibleItem(itemName));
             }
-            Item item = accessibleItem(itemName);
-            if (item != null) {
-                items.add(item);
-            } else {
-                notFound.add(itemName);
+        } else if (groupNameObj instanceof String groupNameStr) {
+            if (!(accessibleItem(groupNameStr) instanceof GroupItem groupItem)) {
+                throw new LLMToolException("Parameter 'groupName' must name a Group Item.");
             }
-        }
-        if (!groupName.isEmpty()) {
-            if (accessibleItem(groupName) instanceof GroupItem group) {
-                // like core's item-get-state: nested groups are answered by their combined state, which keeps
-                // spoken answers at the level of rooms
-                group.getMembers().stream()
-                        .filter(member -> itemPermissionResolver.getPermission(member) != ItemPermission.NO_ACCESS)
-                        .sorted(Comparator.comparing(Item::getName)).forEach(items::add);
-            } else {
-                notFound.add(groupName);
-            }
+            items.addAll(groupItem.getMembers().stream()
+                    .filter(member -> itemPermissionResolver.getPermission(member) != ItemPermission.NO_ACCESS)
+                    .toList());
         }
 
-        StringBuilder result = new StringBuilder();
-        int count = 0;
+        if (items.isEmpty()) {
+            throw new LLMToolException("No items found.");
+        }
+
+        // the caller already knows the name of a single requested Item, whereas it needs the names of Group members
+        boolean stateOnly = itemNamesObj instanceof String && items.size() == 1;
+
+        StringBuilder sb = new StringBuilder();
         for (Item item : items) {
-            String rawState = item.getState().toString();
-            String displayState = ItemDisplayStateUtil.getDisplayState(item, locale, timeZoneProvider.getTimeZone());
-            if (!stateFilter.isEmpty() && !stateFilter.equalsIgnoreCase(rawState)
-                    && !stateFilter.equalsIgnoreCase(displayState)) {
+            State state = item.getState();
+            if (stateFilter != null && !stateFilter.equals(state.toString())) {
                 continue;
             }
-            if (count == MAX_ITEMS) {
-                result.append("(more items not shown, ask for fewer)\n");
-                break;
+            String formattedState = formatItemState(item, state, locale);
+            if (stateOnly) {
+                return formattedState;
             }
-            count++;
-            result.append(item.getName());
-            String label = item.getLabel();
-            if (label != null && !label.isBlank()) {
-                result.append(" (").append(label).append(')');
-            }
-            result.append(": ");
-            if (displayState != null && !displayState.equals(rawState)) {
-                result.append(displayState).append(" (").append(rawState).append(')');
-            } else {
-                result.append(rawState);
-            }
-            result.append('\n');
+            // escape line breaks, so a multi-line state cannot be mistaken for the state of another Item
+            sb.append(item.getName()).append(": ").append(formattedState.replaceAll("\\R", "\\\\n")).append("\n");
         }
-        if (count == 0) {
-            result.append(stateFilter.isEmpty() ? "No items found.\n" : "No items in state " + stateFilter + ".\n");
-        }
-        if (!notFound.isEmpty()) {
-            result.append("Not found: ").append(String.join(", ", notFound)).append('\n');
-        }
-        return result.toString().trim();
+        return sb.toString();
     }
 
-    private @Nullable Item accessibleItem(String name) {
-        Item item = itemRegistry.get(name);
-        return item != null && itemPermissionResolver.getPermission(item) != ItemPermission.NO_ACCESS ? item : null;
+    private Item accessibleItem(String itemName) throws LLMToolException {
+        Item item;
+        try {
+            item = itemRegistry.getItem(itemName(itemName));
+        } catch (ItemNotFoundException e) {
+            throw new UnrecoverableLLMToolException("Item not found: " + itemName, e);
+        }
+        if (itemPermissionResolver.getPermission(item) == ItemPermission.NO_ACCESS) {
+            throw new UnrecoverableLLMToolException("Item not found: " + itemName);
+        }
+        return item;
+    }
+
+    private String formatItemState(Item item, State state, @Nullable Locale locale) {
+        String rawState = state.toString();
+        String displayState = ItemDisplayStateUtil.getDisplayState(item, locale, timeZoneProvider.getTimeZone());
+        return displayState != null && !displayState.equals(rawState) ? displayState + " (" + rawState + ")" : rawState;
     }
 
     /**

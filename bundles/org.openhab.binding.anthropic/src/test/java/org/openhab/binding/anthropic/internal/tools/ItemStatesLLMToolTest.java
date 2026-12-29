@@ -27,12 +27,14 @@ import org.junit.jupiter.api.Test;
 import org.openhab.core.i18n.TimeZoneProvider;
 import org.openhab.core.items.GroupItem;
 import org.openhab.core.items.Item;
+import org.openhab.core.items.ItemNotFoundException;
 import org.openhab.core.items.ItemRegistry;
 import org.openhab.core.library.items.SwitchItem;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.voice.security.ItemPermission;
 import org.openhab.core.voice.security.ItemPermissionResolver;
 import org.openhab.core.voice.text.interpreter.llm.LLMToolException;
+import org.openhab.core.voice.text.interpreter.llm.UnrecoverableLLMToolException;
 
 /**
  * Tests for {@link ItemStatesLLMTool}.
@@ -45,19 +47,20 @@ public class ItemStatesLLMToolTest {
     private final ItemPermissionResolver permissions = Objects.requireNonNull(mock(ItemPermissionResolver.class));
     private @NonNullByDefault({}) ItemStatesLLMTool tool;
 
-    private SwitchItem light(String name, String label, OnOffType state) {
+    private SwitchItem light(String name, String label, OnOffType state) throws Exception {
         SwitchItem item = new SwitchItem(name);
         item.setLabel(label);
         item.setState(state);
-        when(itemRegistry.get(name)).thenReturn(item);
+        doReturn(item).when(itemRegistry).getItem(name);
         return item;
     }
 
     @BeforeEach
-    public void setUp() {
+    public void setUp() throws Exception {
         TimeZoneProvider timeZoneProvider = Objects.requireNonNull(mock(TimeZoneProvider.class));
         when(timeZoneProvider.getTimeZone()).thenReturn(ZoneOffset.UTC);
         when(permissions.getPermission(any(Item.class))).thenReturn(ItemPermission.READ_WRITE);
+        doThrow(new ItemNotFoundException("unknown")).when(itemRegistry).getItem(anyString());
         tool = new ItemStatesLLMTool(itemRegistry, permissions, timeZoneProvider);
     }
 
@@ -66,17 +69,27 @@ public class ItemStatesLLMToolTest {
         light("Kitchen_Light", "Kitchen Light", OnOffType.ON);
         light("Hall_Light", "Hall Light", OnOffType.OFF);
 
-        String result = tool.call(Map.of("itemNames", "Kitchen_Light, Location.Hall_Light,Garage_Light"),
-                Locale.ENGLISH);
-
-        assertEquals("""
-                Kitchen_Light (Kitchen Light): ON
-                Hall_Light (Hall Light): OFF
-                Not found: Garage_Light""", result);
+        assertEquals("Kitchen_Light: ON\nHall_Light: OFF\n",
+                tool.call(Map.of("itemNames", "Kitchen_Light, Location.Hall_Light"), Locale.ENGLISH));
     }
 
     @Test
-    public void directGroupMembersAreFilteredByState() throws Exception {
+    public void singleNamedItemReturnsOnlyItsState() throws Exception {
+        light("Kitchen_Light", "Kitchen Light", OnOffType.ON);
+
+        assertEquals("ON", tool.call(Map.of("itemNames", "Kitchen_Light"), Locale.ENGLISH));
+    }
+
+    @Test
+    public void unknownItemFailsTheCall() throws Exception {
+        light("Kitchen_Light", "Kitchen Light", OnOffType.ON);
+
+        assertThrows(UnrecoverableLLMToolException.class,
+                () -> tool.call(Map.of("itemNames", "Kitchen_Light,Garage_Light"), Locale.ENGLISH));
+    }
+
+    @Test
+    public void directGroupMembersAreFilteredByExactState() throws Exception {
         GroupItem study = new GroupItem("Study");
         GroupItem desk = new GroupItem("Desk", new SwitchItem("Desk_Base"));
         desk.addMember(light("Desk_Lamp", "Desk lamp", OnOffType.ON));
@@ -84,14 +97,24 @@ public class ItemStatesLLMToolTest {
         study.addMember(desk);
         study.addMember(light("Study_Spots", "Study Spots", OnOffType.ON));
         study.addMember(light("Study_Ceiling", "Ceiling", OnOffType.OFF));
-        when(itemRegistry.get("Study")).thenReturn(study);
+        doReturn(study).when(itemRegistry).getItem("Study");
 
-        String result = tool.call(Map.of("group", "Study", "state", "on"), Locale.ENGLISH);
+        // a nested group is answered by its own state, not by its members
+        assertEquals("Desk: ON\nStudy_Spots: ON\n",
+                tool.call(Map.of("groupName", "Study", "stateFilter", "ON"), Locale.ENGLISH));
+        assertEquals("", tool.call(Map.of("groupName", "Study", "stateFilter", "on"), Locale.ENGLISH));
+    }
 
-        // a nested group is answered by its combined state, not by its members
-        assertEquals("""
-                Desk: ON
-                Study_Spots (Study Spots): ON""", result);
+    @Test
+    public void inaccessibleGroupMembersAreLeftOut() throws Exception {
+        GroupItem study = new GroupItem("Study");
+        study.addMember(light("Study_Spots", "Study Spots", OnOffType.ON));
+        SwitchItem secret = light("Secret_Light", "Secret", OnOffType.ON);
+        study.addMember(secret);
+        when(permissions.getPermission(secret)).thenReturn(ItemPermission.NO_ACCESS);
+        doReturn(study).when(itemRegistry).getItem("Study");
+
+        assertEquals("Study_Spots: ON\n", tool.call(Map.of("groupName", "Study"), Locale.ENGLISH));
     }
 
     @Test
@@ -99,12 +122,15 @@ public class ItemStatesLLMToolTest {
         SwitchItem secret = light("Secret_Light", "Secret", OnOffType.ON);
         when(permissions.getPermission(secret)).thenReturn(ItemPermission.NO_ACCESS);
 
-        assertEquals("No items found.\nNot found: Secret_Light",
-                tool.call(Map.of("itemNames", "Secret_Light"), Locale.ENGLISH));
+        UnrecoverableLLMToolException e = assertThrows(UnrecoverableLLMToolException.class,
+                () -> tool.call(Map.of("itemNames", "Secret_Light"), Locale.ENGLISH));
+        assertEquals("Item not found: Secret_Light", e.getMessage());
     }
 
     @Test
-    public void itemsOrGroupAreRequired() {
+    public void namesOrGroupAreRequiredButNotBoth() {
         assertThrows(LLMToolException.class, () -> tool.call(Map.of(), Locale.ENGLISH));
+        assertThrows(LLMToolException.class,
+                () -> tool.call(Map.of("itemNames", "A", "groupName", "B"), Locale.ENGLISH));
     }
 }

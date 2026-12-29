@@ -201,7 +201,7 @@ The add-on provides these tools to all human language interpreters, in addition 
 
 | Tool                      | Description                                                                                                      |
 |---------------------------|------------------------------------------------------------------------------------------------------------------|
-| `item-get-states`         | Gets the states of several Items, or of the direct members of a group, in one call, optionally only one state.   |
+| `item-get-states`         | Returns the states of several Items or of a group's direct members, like core's `item-get-state` in 5.4.         |
 | `item-schedule-command`   | Sends a command to an Item later, after a duration, at a date and time or at the next occurrence of a time.      |
 | `item-scheduled-commands` | Lists the scheduled commands, or cancels one or all of them.                                                     |
 
