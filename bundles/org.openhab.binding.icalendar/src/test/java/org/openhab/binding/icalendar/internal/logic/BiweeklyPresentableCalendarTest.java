@@ -19,15 +19,25 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.HSBType;
 import org.openhab.core.library.types.OnOffType;
@@ -46,6 +56,7 @@ import org.openhab.core.types.Command;
  * @author Andrew Fiddian-Green - Tests for Command Tag code
  * @author Michael Wodniok - Extended Tests for filtered Events
  * @author Michael Wodniok - Extended Test for parallel current events
+ * @author Michael Weger - Test for concurrent queries on a calendar with a VTIMEZONE
  */
 public class BiweeklyPresentableCalendarTest {
     private AbstractPresentableCalendar calendar;
@@ -56,6 +67,45 @@ public class BiweeklyPresentableCalendarTest {
     private AbstractPresentableCalendar calendar_issue11084;
     private AbstractPresentableCalendar calendar_issueXXXXX;
     private AbstractPresentableCalendar calendar_location;
+    private AbstractPresentableCalendar calendar_issue22598;
+
+    @Test
+    public void keepsRecurrenceOverrideWithUnchangedStart() throws IOException, CalendarException {
+        String data = """
+                BEGIN:VCALENDAR
+                VERSION:2.0
+                PRODID:-//openHAB//Calendar test//EN
+                BEGIN:VEVENT
+                UID:weekly-event
+                DTSTAMP:20261211T000000Z
+                DTSTART:20261212T100000Z
+                DTEND:20261212T110000Z
+                RRULE:FREQ=WEEKLY;COUNT=3
+                SUMMARY:Original
+                END:VEVENT
+                BEGIN:VEVENT
+                UID:weekly-event
+                DTSTAMP:20261211T000000Z
+                RECURRENCE-ID:20261219T100000Z
+                DTSTART:20261219T100000Z
+                DTEND:20261219T120000Z
+                SUMMARY:Edited
+                END:VEVENT
+                END:VCALENDAR
+                """;
+        var editedCalendar = new BiweeklyPresentableCalendar(
+                new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8)));
+        Instant before = Instant.parse("2026-12-19T09:00:00Z");
+        Instant during = Instant.parse("2026-12-19T11:30:00Z");
+        Event edited = new Event("Edited", Instant.parse("2026-12-19T10:00:00Z"), Instant.parse("2026-12-19T12:00:00Z"),
+                "", "");
+
+        assertEquals(edited, editedCalendar.getNextEvent(before));
+        assertEquals(edited, editedCalendar.getCurrentEvent(during));
+        assertTrue(editedCalendar.isEventPresent(during));
+        assertEquals(List.of(edited),
+                editedCalendar.getFilteredEventsBetween(before, Instant.parse("2026-12-19T13:00:00Z"), null, 2));
+    }
 
     @BeforeEach
     public void setUp() throws IOException, CalendarException {
@@ -72,6 +122,8 @@ public class BiweeklyPresentableCalendarTest {
                 new FileInputStream("src/test/resources/test-issueXXXXX.ics"));
         calendar_location = new BiweeklyPresentableCalendar(
                 new FileInputStream("src/test/resources/test-location.ics"));
+        calendar_issue22598 = new BiweeklyPresentableCalendar(
+                new FileInputStream("src/test/resources/test-issue22598.ics"));
     }
 
     /**
@@ -692,5 +744,50 @@ public class BiweeklyPresentableCalendarTest {
         assertNotNull(nextEventAfterFirst);
         assertEquals("Event without Location", nextEventAfterFirst.title);
         assertEquals("", nextEventAfterFirst.location);
+    }
+
+    /**
+     * Tests that concurrent queries on one calendar with a VTIMEZONE return the same results as sequential ones.
+     * The bridge and its EventFilter things query the same calendar from different threads, and biweekly's
+     * ICalTimeZone is not thread safe (issue 22598).
+     */
+    @Test
+    @Timeout(60)
+    public void testConcurrentQueriesWithVTimezone() throws Exception {
+        final Instant begin = Instant.parse("2026-01-01T00:00:00Z");
+        final Instant end = Instant.parse("2027-01-01T00:00:00Z");
+        final Instant now = Instant.parse("2026-03-29T09:30:00Z");
+        final List<Event> expectedEvents = calendar_issue22598.getFilteredEventsBetween(begin, end, null, 100);
+        final Event expectedNext = calendar_issue22598.getNextEvent(now);
+        assertEquals(78, expectedEvents.size());
+        assertNotNull(expectedNext);
+
+        final int threads = 8;
+        final CountDownLatch start = new CountDownLatch(1);
+        final ExecutorService executor = Executors.newFixedThreadPool(threads, runnable -> {
+            Thread thread = new Thread(runnable, "icalendar-concurrency-test");
+            thread.setDaemon(true);
+            return thread;
+        });
+        try {
+            final List<Future<Void>> results = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                results.add(executor.submit((Callable<Void>) () -> {
+                    start.await();
+                    for (int run = 0; run < 100; run++) {
+                        assertEquals(expectedEvents,
+                                calendar_issue22598.getFilteredEventsBetween(begin, end, null, 100));
+                        assertEquals(expectedNext, calendar_issue22598.getNextEvent(now));
+                    }
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (Future<Void> result : results) {
+                result.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
     }
 }

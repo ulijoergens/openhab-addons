@@ -12,6 +12,7 @@
  */
 package org.openhab.binding.bambulab.internal;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Arrays.stream;
 import static java.util.function.Predicate.not;
 import static org.mockito.ArgumentMatchers.any;
@@ -25,6 +26,7 @@ import static pl.grzeslowski.jbambuapi.mqtt.PrinterClient.Channel.LedControlComm
 import static pl.grzeslowski.jbambuapi.mqtt.PrinterClient.Channel.LedControlCommand.on;
 import static pl.grzeslowski.jbambuapi.mqtt.PrinterClient.Channel.PrintSpeedCommand.*;
 
+import java.util.Map;
 import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -39,19 +41,17 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openhab.binding.bambulab.internal.BambuLabBindingConstants.PrinterChannel;
+import org.openhab.core.config.core.Configuration;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.ChannelUID;
 import org.openhab.core.thing.Thing;
 
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-
 import pl.grzeslowski.jbambuapi.mqtt.PrinterClient;
 import pl.grzeslowski.jbambuapi.mqtt.PrinterClient.Channel.Command;
 import pl.grzeslowski.jbambuapi.mqtt.PrinterClient.Channel.PrintSpeedCommand;
-import pl.grzeslowski.jbambuapi.mqtt.Report;
+import pl.grzeslowski.jbambuapi.mqtt.PrinterWatcher;
 
 /**
  * @author Martin Grześlowski - Initial contribution
@@ -59,11 +59,13 @@ import pl.grzeslowski.jbambuapi.mqtt.Report;
 @ExtendWith(MockitoExtension.class)
 @NonNullByDefault
 class PrinterHandlerTest {
+    Bridge thing = mock(Bridge.class);
     @Spy
-    PrinterHandler printerHandler = new PrinterHandler(mock(Bridge.class), mock(HttpClient.class));
+    PrinterHandler printerHandler = new PrinterHandler(thing, mock(HttpClient.class));
 
     @BeforeEach
     void setUp() {
+        lenient().when(thing.getConfiguration()).thenReturn(new Configuration());
         lenient().doNothing().when(printerHandler).sendCommand(any(Command.class));
     }
 
@@ -141,7 +143,7 @@ class PrinterHandlerTest {
 
     @Test
     @DisplayName("after a reconnect the AMS reports still reach the AMS handler")
-    void amsSurvivesReconnect() throws Exception {
+    void amsSurvivesReconnect() {
         // given an AMS registered with the printer
         var ams = mock(AmsDeviceHandler.class);
         when(ams.getAmsNumber()).thenReturn(1);
@@ -150,11 +152,33 @@ class PrinterHandlerTest {
 
         // when the connection is lost and made again
         printerHandler.reconnectNow();
-        var report = new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false).readValue(
-                "{\"print\":{\"ams\":{\"ams\":[{\"id\":\"0\",\"humidity_raw\":\"5\",\"tray\":[]}]}}}", Report.class);
-        printerHandler.newState(report, report);
+        try (var watcher = new PrinterWatcher()) {
+            watcher.subscribe(printerHandler);
+            watcher.consume("device/test/report", """
+                    {"print":{"ams":{"ams":[{"id":"0","humidity_raw":"5","tray":[]}]}}}
+                    """.getBytes(UTF_8));
+        }
 
         // then the AMS thing (which stayed ONLINE and is never initialized again) still gets its reports
         verify(ams).updateAms(any());
+    }
+
+    @Test
+    @DisplayName("pushAllOnConnect off: no full report is requested when the connection is made")
+    void noPushAllOnConnectWhenOff() {
+        // a P2S refuses the unsigned "pushall" and shows "MQTT command verification failed" on its screen
+        when(thing.getConfiguration()).thenReturn(new Configuration(Map.of("pushAllOnConnect", false)));
+
+        printerHandler.connectComplete(false);
+
+        verify(printerHandler, after(1500).never()).refreshChannels();
+    }
+
+    @Test
+    @DisplayName("by default the full report is requested when the connection is made")
+    void pushAllOnConnectByDefault() {
+        printerHandler.connectComplete(false);
+
+        verify(printerHandler, timeout(3000)).refreshChannels();
     }
 }

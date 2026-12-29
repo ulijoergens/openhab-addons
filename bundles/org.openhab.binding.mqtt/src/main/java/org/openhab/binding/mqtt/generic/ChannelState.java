@@ -45,14 +45,26 @@ import org.slf4j.LoggerFactory;
  * Updates to the value are propagated via the {@link ChannelStateUpdateListener}.
  *
  * @author David Graeff - Initial contribution
+ * @author Cody Cutrer - MQTT payload codecs
  */
 @NonNullByDefault
 public class ChannelState implements MqttMessageSubscriber {
     private final Logger logger = LoggerFactory.getLogger(ChannelState.class);
 
+    /**
+     * Converts between MQTT bytes and channel text. A null result discards an invalid payload.
+     */
+    public interface PayloadCodec {
+        @Nullable
+        String decode(byte[] payload);
+
+        byte @Nullable [] encode(String payload);
+    }
+
     // Immutable channel configuration
     protected final boolean readOnly;
     protected final ChannelConfig config;
+    private final @Nullable PayloadCodec payloadCodec;
 
     /** Channel value **/
     protected final Value cachedValue;
@@ -99,7 +111,16 @@ public class ChannelState implements MqttMessageSubscriber {
             @Nullable ChannelStateUpdateListener channelStateUpdateListener,
             @Nullable ChannelTransformation incomingTransformation,
             @Nullable ChannelTransformation outgoingTransformation) {
+        this(config, channelUID, cachedValue, channelStateUpdateListener, incomingTransformation,
+                outgoingTransformation, null);
+    }
+
+    public ChannelState(ChannelConfig config, ChannelUID channelUID, Value cachedValue,
+            @Nullable ChannelStateUpdateListener channelStateUpdateListener,
+            @Nullable ChannelTransformation incomingTransformation,
+            @Nullable ChannelTransformation outgoingTransformation, @Nullable PayloadCodec payloadCodec) {
         this.config = config;
+        this.payloadCodec = payloadCodec;
         this.channelStateUpdateListener = channelStateUpdateListener;
         this.channelUID = channelUID;
         this.cachedValue = cachedValue;
@@ -142,7 +163,7 @@ public class ChannelState implements MqttMessageSubscriber {
      * Incoming message from the MqttBrokerConnection
      *
      * @param topic The topic. Is the same as the field stateTopic.
-     * @param payload The byte payload. Must be UTF8 encoded text or binary data.
+     * @param payload The byte payload. Text uses the channel codec or UTF-8 by default. Binary data passes through.
      */
     @Override
     public void processMessage(String topic, byte[] payload) {
@@ -160,7 +181,13 @@ public class ChannelState implements MqttMessageSubscriber {
         }
 
         // String value: Apply transformations
-        String strValue = new String(payload, StandardCharsets.UTF_8);
+        PayloadCodec codec = payloadCodec;
+        String strValue = codec == null ? new String(payload, StandardCharsets.UTF_8) : codec.decode(payload);
+        if (strValue == null) {
+            logger.debug("Cannot decode MQTT payload on topic {}", topic);
+            receivedOrTimeout();
+            return;
+        }
         if (incomingTransformation.isPresent()) {
             Optional<String> transformedValue = incomingTransformation.apply(strValue);
             if (transformedValue.isEmpty()) {
@@ -353,8 +380,8 @@ public class ChannelState implements MqttMessageSubscriber {
      * Publishes a value on MQTT. A command topic needs to be set in the configuration.
      *
      * @param command The command to send
-     * @return A future that completes with true if the publishing worked and false if it is a readonly topic
-     *         and exceptionally otherwise.
+     * @return A future that completes with true if publishing worked, false if the channel is read-only or the value
+     *         ignored the command, and exceptionally on failure.
      */
     public CompletableFuture<Boolean> publishValue(Command command) {
         final MqttBrokerConnection connection = this.connection;
@@ -372,6 +399,9 @@ public class ChannelState implements MqttMessageSubscriber {
         }
 
         Command mqttCommandValue = cachedValue.parseCommand(command);
+        if (mqttCommandValue == null) {
+            return CompletableFuture.completedFuture(false);
+        }
         Value mqttFormatter = cachedValue;
 
         // Outgoing transformations
@@ -421,7 +451,13 @@ public class ChannelState implements MqttMessageSubscriber {
         } else {
             commandTopic = config.commandTopic;
         }
-        return connection.publish(commandTopic, commandString.getBytes(StandardCharsets.UTF_8), qos, config.retained);
+        PayloadCodec codec = payloadCodec;
+        byte[] payload = codec == null ? commandString.getBytes(StandardCharsets.UTF_8) : codec.encode(commandString);
+        if (payload == null) {
+            logger.debug("Cannot encode MQTT payload for topic {}", commandTopic);
+            return CompletableFuture.completedFuture(false);
+        }
+        return connection.publish(commandTopic, payload, qos, config.retained);
     }
 
     /**

@@ -20,8 +20,8 @@ import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.io.InterruptedIOException;
 import java.io.OutputStreamWriter;
+import java.net.InetSocketAddress;
 import java.net.UnknownHostException;
 import java.security.KeyManagementException;
 import java.security.KeyStore;
@@ -31,22 +31,26 @@ import java.security.UnrecoverableKeyException;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.AbstractMap.SimpleEntry;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.concurrent.BlockingQueue;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Future;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
@@ -67,14 +71,17 @@ import org.openhab.binding.lutron.internal.protocol.leap.LeapMessageParser;
 import org.openhab.binding.lutron.internal.protocol.leap.LeapMessageParserCallbacks;
 import org.openhab.binding.lutron.internal.protocol.leap.Request;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.Area;
+import org.openhab.binding.lutron.internal.protocol.leap.dto.AwayStatus;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.ButtonGroup;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.ButtonStatus;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.Device;
+import org.openhab.binding.lutron.internal.protocol.leap.dto.DeviceStatus;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.OccupancyGroup;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.Project;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.ZoneExpanded;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.ZoneStatus;
 import org.openhab.binding.lutron.internal.protocol.lip.LutronCommandType;
+import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.ChannelUID;
@@ -85,6 +92,9 @@ import org.openhab.core.thing.ThingStatusInfo;
 import org.openhab.core.thing.binding.ThingHandler;
 import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.types.Command;
+import org.openhab.core.types.RefreshType;
+import org.openhab.core.types.State;
+import org.openhab.core.types.UnDefType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -93,15 +103,24 @@ import org.slf4j.LoggerFactory;
  * RA2 Select.
  *
  * @author Bob Adair - Initial contribution
+ * @author Cody Cutrer - Automatic connection recovery
+ * @author Christopher Smith - Smart Away and battery status
  */
 @NonNullByDefault
 public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessageParserCallbacks {
     private static final int DEFAULT_RECONNECT_MINUTES = 5;
-    private static final int DEFAULT_HEARTBEAT_MINUTES = 5;
+    // pylutron-caseta also pings every minute
+    private static final int DEFAULT_HEARTBEAT_MINUTES = 1;
+    private static final int CONNECTION_TIMEOUT_MILLIS = 30_000;
     private static final long KEEPALIVE_TIMEOUT_SECONDS = 30;
+    // Battery levels change slowly, and it is not known whether the bridge reports a change to subscribers
+    private static final long BATTERY_READ_HOURS = 24;
+    private static final String UNKNOWN_BATTERY_LEVEL = "Unknown";
 
     private static final String STATUS_INITIALIZING = "Initializing";
-    private static final String LUTRON_RADIORA_3_PROJECT = "Lutron RadioRA 3 Project";
+    // Processor-based systems describe their loads by area and zone, unlike the Caseta Smart Bridge
+    private static final Set<String> PROCESSOR_PROJECTS = Set.of("Lutron RadioRA 3 Project", "Lutron HWQS Project",
+            "Lutron Athena Project");
 
     private final Logger logger = LoggerFactory.getLogger(LeapBridgeHandler.class);
 
@@ -109,26 +128,36 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     private int reconnectInterval;
     private int heartbeatInterval;
     private int sendDelay;
-    private boolean isRadioRA3 = false;
+    private volatile boolean isProcessor = false;
+    // Set once the project of the current connection is read, so that isProcessor is valid
+    private volatile boolean projectKnown = false;
+    // Set once the status list of every device arrives on the current connection
+    private volatile boolean batteryLevelsRead = false;
 
     private @NonNullByDefault({}) SSLSocketFactory sslsocketfactory;
     private @Nullable SSLSocket sslsocket;
-    private @Nullable BufferedWriter writer;
-    private @Nullable BufferedReader reader;
+    private @Nullable SSLSocket connectingSocket;
+    private boolean connectedOnce;
+    private boolean connectionInitialized;
+    // Workers and timer callbacks retain the generation of the connection attempt that started them.
+    private long connectionGeneration;
+    private long lifecycleGeneration;
+    private @Nullable InetSocketAddress processorAddress;
 
     private @NonNullByDefault({}) LeapMessageParser leapMessageParser;
 
-    private final BlockingQueue<LeapCommand> sendQueue = new LinkedBlockingQueue<>();
+    private final LeapSendQueue sendQueue = new LeapSendQueue();
 
-    private @Nullable Future<?> asyncInitializeTask;
+    private final ScheduledExecutorService connectionScheduler;
 
     private @Nullable Thread senderThread;
     private @Nullable Thread readerThread;
 
     private @Nullable ScheduledFuture<?> keepAliveJob;
+    private @Nullable ScheduledFuture<?> batteryReadJob;
     private @Nullable ScheduledFuture<?> keepAliveReconnectJob;
     private @Nullable ScheduledFuture<?> connectRetryJob;
-    private final Object keepAliveReconnectLock = new Object();
+    private long keepAliveSequence;
 
     private final Map<Integer, Integer> zoneToDevice = new HashMap<>();
     private final Map<Integer, Integer> deviceToZone = new HashMap<>();
@@ -146,8 +175,11 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     private volatile boolean deviceDataLoaded = false;
     private volatile boolean buttonDataLoaded = false;
 
-    private final Map<Integer, LutronHandler> childHandlerMap = new ConcurrentHashMap<>();
-    private final Map<Integer, OGroupHandler> groupHandlerMap = new ConcurrentHashMap<>();
+    // Searched by the current integration ID, because an edit of a child changes its ID without a call to this handler
+    private final CopyOnWriteArrayList<LutronHandler> childHandlers = new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<OGroupHandler> groupHandlers = new CopyOnWriteArrayList<>();
+    // Last battery level reported for each device, for handlers that initialize after the report
+    private final Map<Integer, String> batteryLevels = new ConcurrentHashMap<>();
 
     private @Nullable LeapDeviceDiscoveryService discoveryService;
 
@@ -156,7 +188,12 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     }
 
     public LeapBridgeHandler(Bridge bridge) {
+        this(bridge, null);
+    }
+
+    LeapBridgeHandler(Bridge bridge, @Nullable ScheduledExecutorService connectionScheduler) {
         super(bridge);
+        this.connectionScheduler = connectionScheduler == null ? scheduler : connectionScheduler;
         leapMessageParser = new LeapMessageParser(this);
     }
 
@@ -166,12 +203,17 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     }
 
     @Override
-    public void initialize() {
+    public synchronized void initialize() {
+        if (connectRetryJob != null || sslsocket != null) {
+            return;
+        }
         SSLContext sslContext;
 
-        childHandlerMap.clear();
-        groupHandlerMap.clear();
+        batteryLevels.clear();
+        batteryLevelsRead = false;
 
+        // Children stay registered: editing the bridge Thing initializes this handler again but not its children, so
+        // they would not register again. childHandlerDisposed() removes them.
         config = getConfigAs(LeapBridgeConfig.class);
         String keystorePassword = (config.keystorePassword == null) ? "" : config.keystorePassword;
 
@@ -179,6 +221,18 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         if (ipAddress == null || ipAddress.isEmpty()) {
             updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "bridge address not specified");
             return;
+        }
+
+        if (config.port < 0 || config.port > 65535) {
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/offline.config-error-invalid-port");
+            return;
+        }
+
+        InetSocketAddress processorAddress = InetSocketAddress.createUnresolved(ipAddress, config.port);
+        if (!Objects.equals(processorAddress, this.processorAddress)) {
+            // Commands that children sent since dispose() were meant for the devices of the earlier processor
+            forgetProcessor();
+            this.processorAddress = processorAddress;
         }
 
         reconnectInterval = (config.reconnect > 0) ? config.reconnect : DEFAULT_RECONNECT_MINUTES;
@@ -235,8 +289,16 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
             }
         }
 
+        scheduleConnect(0);
         updateStatus(ThingStatus.OFFLINE, "Connecting");
-        asyncInitializeTask = scheduler.submit(this::connect); // start the async connect task
+    }
+
+    private void forgetProcessor() {
+        synchronized (deviceButtonMapLock) {
+            deviceButtonMap = null;
+            buttonToDevice = new HashMap<>();
+            sendQueue.clear();
+        }
     }
 
     /**
@@ -275,53 +337,103 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         } };
     }
 
-    private synchronized void connect() {
-        deviceDataLoaded = false;
-        buttonDataLoaded = false;
+    // Lets reconnect tests (package-private) inject mock sockets.
+    SSLSocket createSocket(SSLSocketFactory factory) throws IOException {
+        return (SSLSocket) factory.createSocket();
+    }
 
-        try {
-            logger.debug("Opening SSL connection to {}:{}", config.ipAddress, config.port);
-            SSLSocket sslsocket = (SSLSocket) sslsocketfactory.createSocket(config.ipAddress, config.port);
-            sslsocket.startHandshake();
-            writer = new BufferedWriter(new OutputStreamWriter(sslsocket.getOutputStream()));
-            reader = new BufferedReader(new InputStreamReader(sslsocket.getInputStream()));
-            this.sslsocket = sslsocket;
-        } catch (UnknownHostException e) {
-            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "Unknown host");
-            return;
-        } catch (IllegalArgumentException e) {
-            // port out of valid range
-            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "Invalid port number");
-            return;
-        } catch (InterruptedIOException e) {
-            logger.debug("Interrupted while establishing connection");
-            Thread.currentThread().interrupt();
-            return;
-        } catch (IOException e) {
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "Error opening SSL connection. Check log.");
-            logger.info("Error opening SSL connection: {}", e.getMessage());
-            disconnect(false);
-            scheduleConnectRetry(reconnectInterval); // Possibly a temporary problem. Try again later.
-            return;
+    private void connect(long generation) {
+        LeapBridgeConfig config;
+        SSLSocketFactory factory;
+        synchronized (this) {
+            if (generation != connectionGeneration) {
+                return;
+            }
+            config = this.config;
+            factory = sslsocketfactory;
         }
 
-        updateStatus(ThingStatus.OFFLINE, STATUS_INITIALIZING);
+        SSLSocket socket = null;
+        try {
+            String address = config.ipAddress;
+            if (address == null) {
+                return;
+            }
+            logger.debug("Opening SSL connection to {}:{}", address, config.port);
+            SSLSocket candidate = createSocket(factory);
+            socket = candidate;
+            synchronized (this) {
+                if (generation != connectionGeneration) {
+                    return;
+                }
+                connectingSocket = candidate;
+            }
+            candidate.connect(new InetSocketAddress(address, config.port), CONNECTION_TIMEOUT_MILLIS);
+            candidate.setSoTimeout(CONNECTION_TIMEOUT_MILLIS);
+            candidate.startHandshake();
+            candidate.setSoTimeout(0);
+            BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(candidate.getOutputStream()));
+            BufferedReader reader = new BufferedReader(new InputStreamReader(candidate.getInputStream()));
 
-        Thread readerThread = new Thread(this::readerThreadJob, "OH-binding-" + getThing().getUID() + "-BridgeReader");
+            synchronized (this) {
+                if (generation == connectionGeneration) {
+                    connectingSocket = null;
+                    connectRetryJob = null;
+                    startConnection(generation, candidate, reader, writer);
+                    socket = null;
+                }
+            }
+        } catch (UnknownHostException e) {
+            connectFailed(generation, e, true);
+        } catch (IOException e) {
+            connectFailed(generation, e, false);
+        } finally {
+            closeSocket(socket);
+        }
+    }
+
+    private synchronized void connectFailed(long generation, IOException error, boolean unknownHost) {
+        if (generation != connectionGeneration) {
+            return;
+        }
+        connectingSocket = null;
+        if (unknownHost && !connectedOnce) {
+            connectRetryJob = null;
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/offline.config-error-unknown-host");
+        } else {
+            scheduleConnect(reconnectInterval);
+            if (error instanceof SSLException) {
+                logger.warn("Error opening SSL connection: {}", error.getMessage());
+                updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "Error opening SSL connection. Check log.");
+            } else {
+                logger.debug("Error opening SSL connection: {}", error.getMessage());
+                updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "Error opening SSL connection");
+            }
+        }
+    }
+
+    private void startConnection(long generation, SSLSocket socket, BufferedReader reader, BufferedWriter writer) {
+        sslsocket = socket;
+        leapMessageParser.reset();
+        connectedOnce = true;
+        Thread readerThread = new Thread(() -> readerThreadJob(generation, reader),
+                "OH-binding-" + getThing().getUID() + "-BridgeReader");
         readerThread.setDaemon(true);
-        readerThread.start();
         this.readerThread = readerThread;
 
-        Thread senderThread = new Thread(this::senderThreadJob, "OH-binding-" + getThing().getUID() + "-BridgeSender");
+        long lifecycle = lifecycleGeneration;
+        Thread senderThread = new Thread(() -> senderThreadJob(generation, lifecycle, writer),
+                "OH-binding-" + getThing().getUID() + "-BridgeSender");
         senderThread.setDaemon(true);
-        senderThread.start();
         this.senderThread = senderThread;
 
-        sendCommand(new LeapCommand(Request.getProject()));
-
-        logger.debug("Starting keepalive job with interval {}", heartbeatInterval);
-        keepAliveJob = scheduler.scheduleWithFixedDelay(this::sendKeepAlive, heartbeatInterval, heartbeatInterval,
-                TimeUnit.MINUTES);
+        keepAliveJob = connectionScheduler.scheduleWithFixedDelay(() -> sendKeepAlive(generation), heartbeatInterval,
+                heartbeatInterval, TimeUnit.MINUTES);
+        batteryReadJob = connectionScheduler.scheduleWithFixedDelay(() -> readBatteryLevels(generation),
+                BATTERY_READ_HOURS, BATTERY_READ_HOURS, TimeUnit.HOURS);
+        readerThread.start();
+        senderThread.start();
+        updateStatus(ThingStatus.OFFLINE, STATUS_INITIALIZING);
     }
 
     /**
@@ -330,7 +442,7 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     public void queryDiscoveryData() {
         sendCommand(new LeapCommand(Request.getAreas()));
 
-        if (!isRadioRA3) {
+        if (!isProcessor) {
             sendCommand(new LeapCommand(Request.getDevices()));
         } else {
             sendCommand(new LeapCommand(Request.getZoneStatuses()));
@@ -339,142 +451,157 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         sendCommand(new LeapCommand(Request.getOccupancyGroups()));
     }
 
-    private void scheduleConnectRetry(long waitMinutes) {
-        logger.debug("Scheduling connection retry in {} minutes", waitMinutes);
-        connectRetryJob = scheduler.schedule(this::connect, waitMinutes, TimeUnit.MINUTES);
+    private void scheduleConnect(long waitMinutes) {
+        long generation = ++connectionGeneration;
+        logger.debug("Scheduling connection attempt in {} minutes", waitMinutes);
+        connectRetryJob = connectionScheduler.schedule(() -> connect(generation), waitMinutes, TimeUnit.MINUTES);
     }
 
-    /**
-     * Disconnect from bridge, cancel retry and keepalive jobs, stop reader and writer threads, and clean up.
-     *
-     * @param interruptAll Set if reconnect task should be interrupted if running. Should be false when calling from
-     *            connect or reconnect, and true when calling from dispose.
-     */
-    private synchronized void disconnect(boolean interruptAll) {
-        logger.debug("Disconnecting");
-
-        ScheduledFuture<?> connectRetryJob = this.connectRetryJob;
-        if (connectRetryJob != null) {
-            connectRetryJob.cancel(true);
-        }
+    private void disconnect() {
         ScheduledFuture<?> keepAliveJob = this.keepAliveJob;
         if (keepAliveJob != null) {
-            keepAliveJob.cancel(true);
+            keepAliveJob.cancel(false);
+            this.keepAliveJob = null;
         }
+        ScheduledFuture<?> batteryReadJob = this.batteryReadJob;
+        if (batteryReadJob != null) {
+            batteryReadJob.cancel(false);
+            this.batteryReadJob = null;
+        }
+        cancelKeepAliveTimeout();
 
-        reconnectTaskCancel(interruptAll); // May be called from keepAliveReconnectJob thread
-
+        SSLSocket socket = sslsocket;
+        sslsocket = null;
         Thread senderThread = this.senderThread;
-        if (senderThread != null && senderThread.isAlive()) {
+        this.senderThread = null;
+        if (senderThread != null && !senderThread.equals(Thread.currentThread())) {
             senderThread.interrupt();
         }
-
         Thread readerThread = this.readerThread;
-        if (readerThread != null && readerThread.isAlive()) {
+        this.readerThread = null;
+        if (readerThread != null && !readerThread.equals(Thread.currentThread())) {
             readerThread.interrupt();
         }
-        SSLSocket sslsocket = this.sslsocket;
-        if (sslsocket != null) {
+        closeSocket(socket);
+        connectionInitialized = false;
+        deviceDataLoaded = false;
+        buttonDataLoaded = false;
+        projectKnown = false;
+        // The bridge sends all levels again on the next connection
+        batteryLevels.clear();
+        batteryLevelsRead = false;
+        // The zone of a device can change until the next connection, for example when a project transfer drops this one
+        sendQueue.holdOutputs();
+        synchronized (zoneMapsLock) {
+            zoneToDevice.clear();
+            deviceToZone.clear();
+        }
+    }
+
+    private void closeSocket(@Nullable SSLSocket socket) {
+        if (socket != null) {
             try {
-                sslsocket.close();
+                socket.close();
             } catch (IOException e) {
                 logger.debug("Error closing SSL socket: {}", e.getMessage());
             }
-            this.sslsocket = null;
         }
-        BufferedReader reader = this.reader;
-        if (reader != null) {
-            try {
-                reader.close();
-            } catch (IOException e) {
-                logger.debug("Error closing reader: {}", e.getMessage());
-            }
-        }
-        BufferedWriter writer = this.writer;
-        if (writer != null) {
-            try {
-                writer.close();
-            } catch (IOException e) {
-                logger.debug("Error closing writer: {}", e.getMessage());
-            }
-        }
-
-        deviceDataLoaded = false;
-        buttonDataLoaded = false;
     }
 
-    private synchronized void reconnect() {
-        logger.debug("Attempting to reconnect to the bridge");
-        updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "reconnecting");
-        disconnect(false);
-        connect();
+    private synchronized void reconnect(long generation) {
+        if (generation != connectionGeneration) {
+            return;
+        }
+        long waitMinutes = connectionInitialized ? 0 : reconnectInterval;
+        logger.debug("Connection lost, reconnecting to the bridge in {} minutes", waitMinutes);
+        disconnect();
+        scheduleConnect(waitMinutes);
+        updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/offline.connection-lost");
     }
 
-    /**
-     * Method executed by the message sender thread (senderThread)
-     */
-    private void senderThreadJob() {
-        logger.debug("Command sender thread started");
+    private synchronized void handleSendFailure(long generation, long lifecycle, LeapSendQueue.Entry entry) {
+        if (lifecycle == lifecycleGeneration) {
+            // A reader or heartbeat may already have started the next connection.
+            sendQueue.putBack(entry);
+            reconnect(generation);
+        }
+    }
+
+    private void senderThreadJob(long generation, long lifecycle, BufferedWriter writer) {
+        // Each connection starts with its own project request, independent of queued commands.
         try {
-            while (!Thread.currentThread().isInterrupted() && writer != null) {
-                LeapCommand command = sendQueue.take();
-                logger.trace("Sending command {}", command);
+            writeCommand(writer, new LeapCommand(Request.getProject()));
+        } catch (IOException e) {
+            logger.debug("I/O error while requesting project data: {}", e.getMessage());
+            reconnect(generation);
+            return;
+        }
 
-                try {
-                    BufferedWriter writer = this.writer;
-                    if (writer != null) {
-                        writer.write(command.toString() + "\n");
-                        writer.flush();
-                    }
-                } catch (InterruptedIOException e) {
-                    logger.debug("Interrupted while sending");
-                    updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "Interrupted");
-                    break; // exit loop and terminate thread
-                } catch (IOException e) {
-                    logger.warn("Communication error, will try to reconnect. Error: {}", e.getMessage());
-                    updateStatus(ThingStatusDetail.COMMUNICATION_ERROR);
-                    sendQueue.add(command); // Requeue command
-                    reconnect();
-                    break; // reconnect() will start a new thread; terminate this one
-                }
+        try {
+            while (!Thread.currentThread().isInterrupted()) {
                 if (sendDelay > 0) {
                     Thread.sleep(sendDelay); // introduce delay to throttle send rate
+                }
+                LeapSendQueue.Entry entry = sendQueue.take();
+                LeapCommand command;
+                synchronized (this) {
+                    // Interrupting the sender can race with a command becoming available in the queue.
+                    if (generation != connectionGeneration) {
+                        if (lifecycle == lifecycleGeneration) {
+                            sendQueue.putBack(entry);
+                        }
+                        return;
+                    }
+                    command = toRequest(entry);
+                }
+                if (command == null) {
+                    continue;
+                }
+                try {
+                    writeCommand(writer, command);
+                } catch (IOException e) {
+                    logger.debug("I/O error while sending: {}", e.getMessage());
+                    handleSendFailure(generation, lifecycle, entry);
+                    return;
                 }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } finally {
-            logger.debug("Command sender thread exiting");
         }
     }
 
-    /**
-     * Method executed by the message reader thread (readerThread)
-     */
-    private void readerThreadJob() {
-        logger.debug("Message reader thread started");
-        String msg = null;
+    private @Nullable LeapCommand toRequest(LeapSendQueue.Entry entry) {
+        return switch (entry) {
+            case LeapSendQueue.RequestEntry request -> request.request();
+            case LeapSendQueue.OutputEntry output ->
+                output.command().leapCommand(this, deviceToZone(output.command().getIntegrationId()));
+        };
+    }
+
+    private void writeCommand(BufferedWriter writer, LeapCommand command) throws IOException {
+        logger.trace("Sending command {}", command);
+        writer.write(command.toString() + "\n");
+        writer.flush();
+    }
+
+    private void readerThreadJob(long generation, BufferedReader reader) {
         try {
-            BufferedReader reader = this.reader;
-            while (!Thread.interrupted() && reader != null && (msg = reader.readLine()) != null) {
-                leapMessageParser.handleMessage(msg);
+            String message;
+            while ((message = reader.readLine()) != null) {
+                synchronized (this) {
+                    if (generation != connectionGeneration) {
+                        return;
+                    }
+                    leapMessageParser.handleMessage(message);
+                }
             }
-            if (msg == null) {
-                logger.debug("End of input stream detected");
-                updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "Connection lost");
-            }
-        } catch (InterruptedIOException e) {
-            logger.debug("Interrupted while reading");
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "Interrupted");
+            logger.debug("End of input stream detected");
         } catch (IOException e) {
             logger.debug("I/O error while reading from stream: {}", e.getMessage());
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
         } catch (RuntimeException e) {
             logger.warn("Runtime exception in reader thread", e);
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
-        } finally {
-            logger.debug("Message reader thread exiting");
         }
+        reconnect(generation);
     }
 
     /**
@@ -500,6 +627,7 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         ThingStatusInfo statusInfo = getThing().getStatusInfo();
         if (statusInfo.getStatus() == ThingStatus.OFFLINE && STATUS_INITIALIZING.equals(statusInfo.getDescription())) {
             if (deviceDataLoaded && buttonDataLoaded) {
+                connectionInitialized = true;
                 updateStatus(ThingStatus.ONLINE);
             }
         }
@@ -599,7 +727,13 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
             int parentDevice = buttonGroup.getParentDevice();
             logger.trace("Found ButtonGroup: {} parent device: {}", buttonGroup.getButtonGroup(), parentDevice);
             List<Integer> buttonList = buttonGroup.getButtonList();
-            deviceButtonMap.put(parentDevice, buttonList);
+            // A device such as a keypad can have several button groups; keep the buttons of all of them.
+            List<Integer> deviceButtons = deviceButtonMap.get(parentDevice);
+            if (deviceButtons == null) {
+                deviceButtons = new ArrayList<>();
+                deviceButtonMap.put(parentDevice, deviceButtons);
+            }
+            deviceButtons.addAll(buttonList);
             for (Integer buttonId : buttonList) {
                 buttonToDevice.put(buttonId, parentDevice);
                 sendCommand(new LeapCommand(Request.subscribeButtonStatus(buttonId)));
@@ -637,6 +771,19 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         }
     }
 
+    /**
+     * The read of the bridge's own device answers before the full device list. Going online on it would let children
+     * query their zones before the zone maps are filled, so it only sets the bridge properties.
+     */
+    @Override
+    public void handleThisDeviceDefinition(List<Device> deviceList) {
+        deviceList.forEach(this::setBridgeProperties);
+        LeapDeviceDiscoveryService discoveryService = this.discoveryService;
+        if (discoveryService != null) {
+            discoveryService.processDeviceDefinitions(deviceList, zoneIdToName, areaIdToName);
+        }
+    }
+
     @Override
     public void handleMultipleDeviceDefinition(List<Device> deviceList) {
         synchronized (zoneMapsLock) {
@@ -656,6 +803,7 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
             }
         }
         deviceDataLoaded = true;
+        sendQueue.releaseOutputs();
         checkInitialized();
 
         LeapDeviceDiscoveryService discoveryService = this.discoveryService;
@@ -706,7 +854,8 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
 
     @Override
     public void handleProjectDefinition(Project project) {
-        isRadioRA3 = LUTRON_RADIORA_3_PROJECT.equals(project.productType);
+        isProcessor = project.productType != null && PROCESSOR_PROJECTS.contains(project.productType);
+        projectKnown = true;
 
         if (project.masterDeviceList.devices.length > 0 && project.masterDeviceList.devices[0].href != null) {
             sendCommand(new LeapCommand(Request.getDevices(true)));
@@ -715,10 +864,15 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
         sendCommand(new LeapCommand(Request.getButtonGroups()));
         queryDiscoveryData();
 
-        if (!isRadioRA3) {
+        if (!isProcessor) {
             logger.debug("Caseta Bridge Detected: {}", project.productType);
+            // Smart Away and device status are read the way pylutron-caseta reads them, on Caseta bridges only
+            sendCommand(new LeapCommand(Request.subscribeAwayStatus()));
+            sendCommand(new LeapCommand(Request.subscribeDeviceStatus()));
+            // A subscribe response is not paged, so a read gets the levels of every device
+            sendCommand(new LeapCommand(Request.getDeviceStatuses()));
         } else {
-            logger.debug("Detected a RadioRA 3 System: {}", project.productType);
+            logger.debug("Detected a processor-based system: {}", project.productType);
             sendCommand(new LeapCommand(Request.subscribeZoneStatus()));
         }
         sendCommand(new LeapCommand(Request.subscribeOccupancyGroupStatus()));
@@ -772,8 +926,91 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     }
 
     @Override
-    public void validMessageReceived(String communiqueType) {
-        reconnectTaskCancel(true); // Got a good message, so cancel reconnect task.
+    public void handleAwayStatus(AwayStatus awayStatus) {
+        State state;
+        if ("Enabled".equals(awayStatus.enabledState)) {
+            state = OnOffType.ON;
+        } else if ("Disabled".equals(awayStatus.enabledState)) {
+            state = OnOffType.OFF;
+        } else {
+            logger.debug("Unknown Smart Away state {}", awayStatus.enabledState);
+            state = UnDefType.UNDEF;
+        }
+        updateState(CHANNEL_SMART_AWAY, state);
+    }
+
+    @Override
+    public void handleDeviceStatus(DeviceStatus deviceStatus) {
+        int deviceId = deviceStatus.getDevice();
+        DeviceStatus.BatteryStatus batteryStatus = deviceStatus.batteryStatus;
+        String level = batteryStatus == null ? null : batteryStatus.levelState;
+        if (deviceId <= 0 || level == null) {
+            return;
+        }
+        batteryLevels.put(deviceId, level);
+        if (findThingHandler(deviceId) instanceof PicoKeypadHandler pico) {
+            pico.handleBatteryLevel(level);
+        }
+    }
+
+    /**
+     * Replaces the battery levels with those of a complete status list. A device that the list leaves out, or reports
+     * without a battery level, has an unknown level, so a Pico that the bridge no longer reports does not keep showing
+     * its last level.
+     */
+    @Override
+    public void handleDeviceStatuses(List<DeviceStatus> deviceStatuses) {
+        Set<Integer> reported = new HashSet<>();
+        for (DeviceStatus deviceStatus : deviceStatuses) {
+            DeviceStatus.BatteryStatus batteryStatus = deviceStatus.batteryStatus;
+            if (batteryStatus != null && batteryStatus.levelState != null) {
+                reported.add(deviceStatus.getDevice());
+            }
+            handleDeviceStatus(deviceStatus);
+        }
+        batteryLevels.keySet().retainAll(reported);
+        batteryLevelsRead = true;
+        for (LutronHandler child : childHandlers) {
+            if (child instanceof PicoKeypadHandler pico && !reported.contains(pico.getIntegrationId())) {
+                pico.handleBatteryLevel(UNKNOWN_BATTERY_LEVEL);
+            }
+        }
+    }
+
+    /**
+     * Returns the last battery level the bridge reported for a device, such as Good, Low or Unknown. A device that
+     * the last status list left out has the level Unknown. Before the first list of a connection arrives, the level
+     * is null.
+     */
+    @Nullable
+    String getBatteryLevel(int deviceId) {
+        String level = batteryLevels.get(deviceId);
+        return level == null && batteryLevelsRead ? UNKNOWN_BATTERY_LEVEL : level;
+    }
+
+    /**
+     * Whether the bridge reports battery levels: true on a Caseta bridge, false on a processor, and null until the
+     * project of the current connection is read.
+     */
+    @Nullable
+    Boolean reportsBatteryLevels() {
+        return projectKnown ? !isProcessor : null;
+    }
+
+    private synchronized void readBatteryLevels(long generation) {
+        if (generation == connectionGeneration && !isProcessor) {
+            sendCommand(new LeapCommand(Request.getDeviceStatuses()));
+        }
+    }
+
+    @Override
+    public void sendRequest(String request) {
+        sendCommand(new LeapCommand(request));
+    }
+
+    @Override
+    public synchronized void validMessageReceived(String communiqueType) {
+        cancelKeepAliveTimeout();
     }
 
     /**
@@ -809,12 +1046,20 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     }
 
     /**
-     * Convert a LutronCommand into a LeapCommand and queue it for transmission by the sender thread.
+     * Queue a LutronCommand for transmission by the sender thread, which looks up the zone of an output command. Other
+     * commands are converted into a LeapCommand here.
      */
     @Override
     public void sendCommand(LutronCommandNew command) {
         logger.trace("Received request to send Lutron command: {}", command);
-        sendCommand(command.leapCommand(this, deviceToZone(command.getIntegrationId())));
+        if (command instanceof OutputCommand outputCommand) {
+            sendQueue.add(outputCommand);
+        } else {
+            // Queued under the lock of forgetProcessor(), so a button cannot come from an earlier processor
+            synchronized (deviceButtonMapLock) {
+                sendCommand(command.leapCommand(this, null));
+            }
+        }
     }
 
     /**
@@ -839,15 +1084,26 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
     }
 
     private @Nullable LutronHandler findThingHandler(@Nullable Integer integrationId) {
-        if (integrationId != null) {
-            return childHandlerMap.get(integrationId);
-        } else {
-            return null;
-        }
+        return integrationId == null ? null : findHandler(childHandlers, integrationId);
     }
 
     private @Nullable OGroupHandler findGroupHandler(int integrationId) {
-        return groupHandlerMap.get(integrationId);
+        return findHandler(groupHandlers, integrationId);
+    }
+
+    private <T extends LutronHandler> @Nullable T findHandler(List<T> handlers, int integrationId) {
+        @Nullable
+        T match = null;
+        for (T handler : handlers) {
+            try {
+                if (handler.getIntegrationId() == integrationId) {
+                    match = handler; // the last one registered wins
+                }
+            } catch (IllegalStateException e) {
+                logger.trace("Skipping {} without a valid configuration", handler.getThing().getUID());
+            }
+        }
+        return match;
     }
 
     private @Nullable Integer zoneToDevice(int zone) {
@@ -871,58 +1127,41 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
             if (deviceId == null) {
                 return null;
             }
-            List<Integer> buttonList = deviceButtonMap.get(deviceId);
-            int buttonIndex = buttonList.indexOf(buttonId);
+            Map<Integer, List<Integer>> deviceButtonMap = this.deviceButtonMap;
+            List<Integer> buttonList = deviceButtonMap == null ? null : deviceButtonMap.get(deviceId);
+            int buttonIndex = buttonList == null ? -1 : buttonList.indexOf(buttonId);
             if (buttonIndex == -1) {
                 return null;
             }
 
-            return new SimpleEntry(deviceId, buttonIndex + 1);
+            return new SimpleEntry<>(deviceId, buttonIndex + 1);
         }
     }
 
-    /**
-     * Executed by keepAliveJob. Sends a LEAP ping request and schedules a reconnect task.
-     */
-    private void sendKeepAlive() {
+    private synchronized void sendKeepAlive(long generation) {
+        if (generation != connectionGeneration || keepAliveReconnectJob != null) {
+            return;
+        }
+        long sequence = ++keepAliveSequence;
+        keepAliveReconnectJob = connectionScheduler.schedule(() -> keepaliveTimeoutExpired(generation, sequence),
+                KEEPALIVE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         logger.trace("Sending keepalive query");
         sendCommand(new LeapCommand(Request.ping()));
-        // Reconnect if no response is received within KEEPALIVE_TIMEOUT_SECONDS.
-        reconnectTaskSchedule();
     }
 
-    /**
-     * Schedules the reconnect task keepAliveReconnectJob to execute in KEEPALIVE_TIMEOUT_SECONDS. This should be
-     * cancelled by calling reconnectTaskCancel() if a valid response is received from the bridge.
-     */
-    private void reconnectTaskSchedule() {
-        synchronized (keepAliveReconnectLock) {
-            keepAliveReconnectJob = scheduler.schedule(this::keepaliveTimeoutExpired, KEEPALIVE_TIMEOUT_SECONDS,
-                    TimeUnit.SECONDS);
+    private void cancelKeepAliveTimeout() {
+        ScheduledFuture<?> timeout = keepAliveReconnectJob;
+        if (timeout != null) {
+            timeout.cancel(false);
+            keepAliveReconnectJob = null;
         }
     }
 
-    /**
-     * Cancels the reconnect task keepAliveReconnectJob.
-     */
-    private void reconnectTaskCancel(boolean interrupt) {
-        synchronized (keepAliveReconnectLock) {
-            ScheduledFuture<?> keepAliveReconnectJob = this.keepAliveReconnectJob;
-            if (keepAliveReconnectJob != null) {
-                logger.trace("Canceling scheduled reconnect job.");
-                keepAliveReconnectJob.cancel(interrupt);
-                this.keepAliveReconnectJob = null;
-            }
+    private synchronized void keepaliveTimeoutExpired(long generation, long sequence) {
+        if (generation == connectionGeneration && keepAliveReconnectJob != null && sequence == keepAliveSequence) {
+            logger.debug("Keepalive response timeout expired");
+            reconnect(generation);
         }
-    }
-
-    /**
-     * Executed by keepAliveReconnectJob if it is not cancelled by the LEAP message parser calling
-     * validMessageReceived() which in turn calls reconnectTaskCancel().
-     */
-    private void keepaliveTimeoutExpired() {
-        logger.debug("Keepalive response timeout expired. Initiating reconnect.");
-        reconnect();
     }
 
     @Override
@@ -931,46 +1170,49 @@ public class LeapBridgeHandler extends LutronBridgeHandler implements LeapMessag
             if (command instanceof StringType) {
                 sendCommand(new LeapCommand(command.toString()));
             }
+        } else if (channelUID.getId().equals(CHANNEL_SMART_AWAY) && projectKnown && !isProcessor) {
+            if (command instanceof OnOffType onOff) {
+                sendCommand(new LeapCommand(Request.setAwayStatus(onOff == OnOffType.ON)));
+            } else if (command instanceof RefreshType) {
+                sendCommand(new LeapCommand(Request.getAwayStatus()));
+            }
         }
     }
 
     @Override
     public void childHandlerInitialized(ThingHandler childHandler, Thing childThing) {
-        if (childHandler instanceof OGroupHandler) {
-            // We need a different map for group things because the numbering is separate
-            OGroupHandler handler = (OGroupHandler) childHandler;
-            int groupId = handler.getIntegrationId();
-            groupHandlerMap.put(groupId, handler);
-            logger.trace("Registered group handler for ID {}", groupId);
+        // Groups are kept apart because their numbering is separate
+        if (childHandler instanceof OGroupHandler groupHandler) {
+            groupHandlers.addIfAbsent(groupHandler);
         } else {
-            LutronHandler handler = (LutronHandler) childHandler;
-            int intId = handler.getIntegrationId();
-            childHandlerMap.put(intId, handler);
-            logger.trace("Registered child handler for ID {}", intId);
+            childHandlers.addIfAbsent((LutronHandler) childHandler);
         }
+        logger.trace("Registered child handler for {}", childThing.getUID());
     }
 
     @Override
     public void childHandlerDisposed(ThingHandler childHandler, Thing childThing) {
-        if (childHandler instanceof OGroupHandler) {
-            OGroupHandler handler = (OGroupHandler) childHandler;
-            int groupId = handler.getIntegrationId();
-            groupHandlerMap.remove(groupId);
-            logger.trace("Unregistered group handler for ID {}", groupId);
+        if (childHandler instanceof OGroupHandler groupHandler) {
+            groupHandlers.remove(groupHandler);
         } else {
-            LutronHandler handler = (LutronHandler) childHandler;
-            int intId = handler.getIntegrationId();
-            childHandlerMap.remove(intId);
-            logger.trace("Unregistered child handler for ID {}", intId);
+            childHandlers.remove(childHandler);
         }
+        logger.trace("Unregistered child handler for {}", childThing.getUID());
     }
 
     @Override
-    public void dispose() {
-        Future<?> asyncInitializeTask = this.asyncInitializeTask;
-        if (asyncInitializeTask != null && !asyncInitializeTask.isDone()) {
-            asyncInitializeTask.cancel(true); // Interrupt async init task if it isn't done yet
+    public synchronized void dispose() {
+        lifecycleGeneration++;
+        connectionGeneration++;
+        ScheduledFuture<?> retry = connectRetryJob;
+        if (retry != null) {
+            retry.cancel(true);
+            connectRetryJob = null;
         }
-        disconnect(true);
+        closeSocket(connectingSocket);
+        connectingSocket = null;
+        connectedOnce = false;
+        disconnect();
+        sendQueue.clear();
     }
 }

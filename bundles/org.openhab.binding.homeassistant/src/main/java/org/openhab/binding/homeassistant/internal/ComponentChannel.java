@@ -13,6 +13,7 @@
 package org.openhab.binding.homeassistant.internal;
 
 import java.net.URI;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledExecutorService;
@@ -23,8 +24,8 @@ import javax.measure.Unit;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.homeassistant.internal.component.AbstractComponent;
+import org.openhab.binding.mqtt.generic.ChannelConfig;
 import org.openhab.binding.mqtt.generic.ChannelConfigBuilder;
-import org.openhab.binding.mqtt.generic.ChannelState;
 import org.openhab.binding.mqtt.generic.ChannelStateUpdateListener;
 import org.openhab.binding.mqtt.generic.values.Value;
 import org.openhab.core.config.core.Configuration;
@@ -56,21 +57,22 @@ import org.openhab.core.util.UIDUtils;
  * <br>
  * <br>
  * An object of this class creates the required {@link ChannelType} and {@link ChannelTypeUID} as well
- * as keeps the {@link ChannelState} and {@link Channel} in one place.
+ * as keeps the {@link HomeAssistantChannelState} and {@link Channel} in one place.
  *
  * @author David Graeff - Initial contribution
  * @author Cody Cutrer - Dynamic numeric channel types with unit hints
+ * @author Cody Cutrer - Support variables in state templates
  */
 @NonNullByDefault
 public class ComponentChannel {
-    private final ChannelState channelState;
+    private final HomeAssistantChannelState channelState;
     private Channel channel;
     private final @Nullable ChannelType channelType;
     private final @Nullable StateDescription stateDescription;
     private final @Nullable CommandDescription commandDescription;
     private final ChannelStateUpdateListener channelStateUpdateListener;
 
-    private ComponentChannel(ChannelState channelState, Channel channel, @Nullable ChannelType channelType,
+    private ComponentChannel(HomeAssistantChannelState channelState, Channel channel, @Nullable ChannelType channelType,
             @Nullable StateDescription stateDescription, @Nullable CommandDescription commandDescription,
             ChannelStateUpdateListener channelStateUpdateListener) {
         this.channelState = channelState;
@@ -108,7 +110,7 @@ public class ComponentChannel {
         resetConfiguration(new Configuration());
     }
 
-    public ChannelState getState() {
+    public HomeAssistantChannelState getState() {
         return channelState;
     }
 
@@ -152,14 +154,17 @@ public class ComponentChannel {
         private @Nullable String stateTopic;
         private @Nullable String commandTopic;
         private boolean parseCommandValueAsInteger;
+        private @Nullable String temporalCommandTemplateValue;
         private boolean retain;
         private boolean trigger;
         private boolean isAdvanced;
+        private @Nullable ImageDownload imageDownload;
         private @Nullable AutoUpdatePolicy autoUpdatePolicy;
         private @Nullable Integer qos;
         private @Nullable Predicate<Command> commandFilter;
 
         private org.graalvm.polyglot.@Nullable Value templateIn;
+        private Map<String, @Nullable Object> stateTemplateVariables = Map.of();
         private String templateDefault = HomeAssistantChannelTransformation.PAYLOAD_SENTINEL_NONE;
         private org.graalvm.polyglot.@Nullable Value templateOut;
 
@@ -197,6 +202,12 @@ public class ComponentChannel {
             return this;
         }
 
+        public Builder stateTopic(@Nullable String stateTopic, Map<String, @Nullable Object> variables,
+                org.graalvm.polyglot.@Nullable Value... templates) {
+            this.stateTemplateVariables = variables;
+            return stateTopic(stateTopic, templates);
+        }
+
         /**
          * @deprecated use commandTopic(String, boolean, int)
          * @param commandTopic topic
@@ -227,6 +238,11 @@ public class ComponentChannel {
 
         public Builder parseCommandValueAsInteger(boolean parseCommandValueAsInteger) {
             this.parseCommandValueAsInteger = parseCommandValueAsInteger;
+            return this;
+        }
+
+        public Builder withTemporalCommandTemplateValue(String platform) {
+            this.temporalCommandTemplateValue = platform;
             return this;
         }
 
@@ -265,6 +281,11 @@ public class ComponentChannel {
             return this;
         }
 
+        public Builder withImageDownload(ImageDownload imageDownload) {
+            this.imageDownload = imageDownload;
+            return this;
+        }
+
         public Builder withTemplateDefault(String templateDefault) {
             this.templateDefault = templateDefault;
             return this;
@@ -288,7 +309,7 @@ public class ComponentChannel {
 
         public ComponentChannel build(boolean addToComponent) {
             ChannelUID channelUID;
-            ChannelState channelState;
+            HomeAssistantChannelState channelState;
             Channel channel;
             ChannelTransformation incomingTransformation = null, outgoingTransformation = null;
 
@@ -300,19 +321,23 @@ public class ComponentChannel {
             org.graalvm.polyglot.Value localTemplateIn = templateIn;
             if (localTemplateIn != null) {
                 incomingTransformation = new HomeAssistantChannelTransformation(component.getPython(), component,
-                        localTemplateIn, templateDefault);
+                        localTemplateIn, templateDefault, stateTemplateVariables);
             }
             org.graalvm.polyglot.Value localTemplateOut = templateOut;
             if (localTemplateOut != null) {
                 outgoingTransformation = new HomeAssistantChannelTransformation(component.getPython(), component,
-                        localTemplateOut, true, parseCommandValueAsInteger);
+                        localTemplateOut, parseCommandValueAsInteger, temporalCommandTemplateValue);
             }
 
-            channelState = new HomeAssistantChannelState(channelConfigBuilder.build(), channelUID, valueState,
-                    channelStateUpdateListener, commandFilter, incomingTransformation, outgoingTransformation);
+            ChannelConfig channelConfig = channelConfigBuilder.build();
+            ImageDownload downloader = imageDownload;
+            channelState = downloader != null
+                    ? new ImageUrlChannelState(channelConfig, channelUID, valueState, channelStateUpdateListener,
+                            incomingTransformation, downloader, component.getPayloadCodec())
+                    : new HomeAssistantChannelState(channelConfig, channelUID, valueState, channelStateUpdateListener,
+                            commandFilter, incomingTransformation, outgoingTransformation, component.getPayloadCodec());
 
-            // disabled by default components should always show up as advanced
-            if (!component.isEnabledByDefault()) {
+            if (!component.isEnabledByDefault() || !component.isVisibleByDefault()) {
                 isAdvanced = true;
             }
             if (isAdvanced) {

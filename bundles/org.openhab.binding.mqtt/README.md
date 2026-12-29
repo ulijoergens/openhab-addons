@@ -138,6 +138,7 @@ Remember that you need a configured broker Thing first!
 The following optional parameters can be set for the Thing:
 
 - **availabilityTopic**: The MQTT topic that represents the availability of the Thing. This can be the Thing's LWT topic.
+  Until a payload has been received on this topic, e.g. while a retained message is still being delivered after (re)connecting, the Thing is `UNKNOWN`.
 - **payloadAvailable**: Payload of the `Availability Topic`, when the device is available. Default: `ON`.
 - **payloadNotAvailable**: Payload of the `Availability Topic`, when the device is _not_ available. Default: `OFF`.
 - **transformationPattern**: An optional transformation pattern like [JSONPath](https://goessner.net/articles/JsonPath/index.html#e2) that is applied to the incoming availability payload.
@@ -170,7 +171,6 @@ You can add the following channels:
 - **commandTopic**: The MQTT topic that commands are sent to. If empty, the channel is read-only. Contact channels ignore this option.
 - **formatBeforePublish**: Format a value before it is published to the MQTT broker. The default is to just pass the channel/item state. If you want to apply a prefix, say "MYCOLOR,", you would use "MYCOLOR,%s". Currently only "%s" is supported. Note that this format does not apply to the special on/off command values for dimmer channels, or up/down/stop command values for rollershutter channels.
 - **postCommand**: If `true`, the received MQTT value is processed as a command instead of a state update.
-  Profiles that react only to state updates, such as `timestamp-update` and `timestamp-change`, do not process incoming values when this option is enabled.
   The default is `false`.
   You usually need this to be `true` if your item is also linked to another channel, say a KNX actor, and you want a received MQTT payload to command that KNX actor.
 - **retained**: The value will be published to the command topic as retained message. A retained value stays on the broker and can even be seen by MQTT clients that are subscribing at a later point in time.
@@ -206,7 +206,7 @@ You can connect this channel to a String item.
 - **min**: An optional minimum value.
 - **max**: An optional maximum value.
 - **step**: For decrease, increase commands the step needs to be known
-- **unit**: Unit of measurement (optional). For supported units see [OpenHAB: List of Units](https://www.openhab.org/docs/concepts/units-of-measurement.html#list-of-units). Examples: "°C", "°F"
+- **unit**: Unit of measurement (optional). For supported units see [OpenHAB: List of Units](/docs/concepts/units-of-measurement.html#list-of-units). Examples: "°C", "°F"
 
 A decimal value (like 0.2) is sent to the MQTT topic if the number has a fractional part.
 If you always require an integer, please use the formatter.

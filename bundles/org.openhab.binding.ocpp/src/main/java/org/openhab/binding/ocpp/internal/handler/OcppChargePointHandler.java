@@ -33,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -50,6 +51,7 @@ import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.ThingStatusInfo;
+import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.BaseBridgeHandler;
 import org.openhab.core.thing.binding.BridgeHandler;
 import org.openhab.core.types.Command;
@@ -96,7 +98,9 @@ public class OcppChargePointHandler extends BaseBridgeHandler {
         CompletableFuture<Confirmation> send();
     }
 
-    private record PendingSend(UUID session, Request request, CompletableFuture<Confirmation> future) {
+    /** @param wanted asked once the request's turn comes, as it can be withdrawn while it waits */
+    private record PendingSend(UUID session, Request request, CompletableFuture<Confirmation> future,
+            BooleanSupplier wanted) {
     }
 
     /** {@code poll} is typed non-null through a non-null element type, though an empty queue returns null. */
@@ -148,6 +152,11 @@ public class OcppChargePointHandler extends BaseBridgeHandler {
 
     public OcppChargePointHandler(Bridge bridge) {
         super(bridge);
+    }
+
+    /** Part of what identifies a transaction: every server counts its own. */
+    public @Nullable ThingUID getServerUID() {
+        return getThing().getBridgeUID();
     }
 
     public String getChargePointId() {
@@ -322,14 +331,25 @@ public class OcppChargePointHandler extends BaseBridgeHandler {
         connectors.remove(connectorId, handler);
     }
 
+    /** A charger has one ChargePointMaxProfile, so only the lowest connector set to send it does. */
+    public OptionalInt chargePointMaxOwner() {
+        return connectors.entrySet().stream().filter(e -> e.getValue().sendsChargePointMax())
+                .mapToInt(Map.Entry::getKey).min();
+    }
+
     public CompletionStage<Confirmation> send(Request request) {
+        return send(request, () -> true);
+    }
+
+    /** @param wanted must not block or take a lock: it runs while the queue is held */
+    CompletionStage<Confirmation> send(Request request, BooleanSupplier wanted) {
         UUID localSession = session;
         if (localSession == null) {
             return CompletableFuture
                     .failedFuture(new IllegalStateException("Charger " + chargePointId + " is offline"));
         }
         CompletableFuture<Confirmation> future = new CompletableFuture<>();
-        PendingSend pending = new PendingSend(localSession, request, future);
+        PendingSend pending = new PendingSend(localSession, request, future, wanted);
         if (!operational) {
             if (pendingSends.size() >= PENDING_SEND_LIMIT) {
                 return CompletableFuture.failedFuture(
@@ -364,7 +384,7 @@ public class OcppChargePointHandler extends BaseBridgeHandler {
                     .failedFuture(new IllegalStateException("Charger " + chargePointId + " is offline"));
         }
         CompletableFuture<Confirmation> future = new CompletableFuture<>();
-        enqueue(new PendingSend(localSession, request, future));
+        enqueue(new PendingSend(localSession, request, future, () -> true));
         return future;
     }
 
@@ -398,6 +418,7 @@ public class OcppChargePointHandler extends BaseBridgeHandler {
         while (true) {
             PendingSend next;
             boolean superseded;
+            boolean withdrawn;
             synchronized (dispatchLock) {
                 if (epoch != dispatchEpoch) {
                     return;
@@ -409,13 +430,19 @@ public class OcppChargePointHandler extends BaseBridgeHandler {
                 }
                 UUID localSession = session;
                 superseded = localSession == null || !next.session().equals(localSession);
-                if (!superseded) {
+                withdrawn = !superseded && !next.wanted().getAsBoolean();
+                if (!superseded && !withdrawn) {
                     inFlight = next;
                 }
             }
             if (superseded) {
                 next.future().completeExceptionally(
                         new IllegalStateException("Charger " + chargePointId + " reconnected; request superseded"));
+                continue;
+            }
+            if (withdrawn) {
+                next.future().completeExceptionally(
+                        new IllegalStateException("the request was withdrawn before it was sent"));
                 continue;
             }
             PendingSend current = next;
@@ -663,20 +690,21 @@ public class OcppChargePointHandler extends BaseBridgeHandler {
         }
         OcppConnectorHandler connector = transactions.remove(transactionId);
         OcppServerBridgeHandler serverHandler = server;
-        boolean ownsTransaction = connector != null;
-        if (connector == null && serverHandler != null) {
-            // Not in memory after a restart mid-transaction.
-            Integer connectorId = serverHandler.transactionConnector(transactionId, chargePointId);
-            if (connectorId != null) {
-                ownsTransaction = true;
-                connector = connectors.get(connectorId);
-            }
+        // The only trace of it after a restart mid-transaction.
+        Integer storedConnectorId = serverHandler != null
+                ? serverHandler.transactionConnector(transactionId, chargePointId)
+                : null;
+        if (serverHandler != null && (connector != null || storedConnectorId != null)) {
+            serverHandler.forgetTransaction(transactionId);
+        }
+        if (storedConnectorId != null) {
+            // Looked up after the release: a connector that still recovered the transaction is registered by now, and
+            // may have replaced the handler that saw it start.
+            OcppConnectorHandler registered = connectors.get(storedConnectorId);
+            connector = registered != null ? registered : connector;
         }
         if (connector != null) {
             connector.onTransactionStopped(request);
-        }
-        if (ownsTransaction && serverHandler != null) {
-            serverHandler.forgetTransaction(transactionId);
         }
     }
 

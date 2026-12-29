@@ -1,6 +1,6 @@
 # Groovy Scripting
 
-This add-on provides support for [Groovy](https://groovy-lang.org/) 6.0.0 that can be used as a scripting language within automation rules.
+This add-on provides support for [Groovy](https://groovy-lang.org/) 6.0.1 that can be used as a scripting language within automation rules.
 
 ## Creating Groovy Scripts
 
@@ -13,13 +13,13 @@ If you create an empty file called `test.groovy`, you will see a log line with i
     ... [INFO ] [.a.m.s.r.i.l.ScriptFileWatcher:150  ] - Loading script 'test.groovy'
 ```
 
-To enable debug logging, use the [console logging]({{base}}/administration/logging.html) commands to enable debug logging for the automation functionality:
+To enable debug logging, use the [console logging](/docs/administration/logging.html) commands to enable debug logging for the automation functionality:
 
 ```shell
 log:set DEBUG org.openhab.core.automation
 ```
 
-For more information on the available APIs in scripts see the [JSR223 Scripting]({{base}}/configuration/jsr223.html) documentation.
+For more information on the available APIs in scripts see the [JSR223 Scripting](/docs/configuration/jsr223.html) documentation.
 
 ## Code reuse
 

@@ -7,7 +7,7 @@
   <parent>
     <groupId>org.openhab.addons.bundles</groupId>
     <artifactId>org.openhab.addons.reactor.bundles</artifactId>
-    <version>5.3.0-SNAPSHOT</version>
+    <version>5.4.0-SNAPSHOT</version>
   </parent>
 
   <artifactId>org.openhab.persistence.dynamodb</artifactId>
@@ -153,6 +153,14 @@
       <version>[1.0, 2.0)</version>
       <type>dylib</type>
       <scope>test</scope>
+    </dependency>
+    <!-- Declared directly so that consumers of this bundle (e.g. openhab-distro) resolve netty-codec-http2 with the runtime
+      netty version instead of the older one netty-nio-client depends on; dependencyManagement above only applies to this
+      module. Not embedded, see dep.noembedding. -->
+    <dependency>
+      <groupId>io.netty</groupId>
+      <artifactId>netty-codec-http2</artifactId>
+      <version>${netty.version}</version>
     </dependency>
     <!-- -->
     <!-- -->

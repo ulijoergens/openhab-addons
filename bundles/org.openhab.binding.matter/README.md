@@ -21,7 +21,8 @@ For more information on the Matter specification, see the [Matter Ecosystem Over
 
 This binding uses the excellent [matter.js](https://github.com/project-chip/matter.js) implementation of the Matter 1.6.1 protocol.
 
-As such, this binding requires Node.js 22.13 or newer and will attempt to download and cache Node.js 24 when started if a suitable version is not already installed on the system.
+As such, this binding requires Node.js 20.19 or newer in the 20.x line, or 22.13 or newer, and will attempt to download and cache Node.js 24 (22 on 32-bit ARM) when started if a suitable version is not already installed on the system.
+A system installed Node.js 20 is only used when no newer version can be downloaded and run, or found in the cache.
 Alpine Linux users (typically docker) and those on older Linux distributions will need to install this manually as the official NodeJS versions are not compatible.
 
 Matter state, including pairings, is stored in `$OPENHAB_USERDATA/matter`.
@@ -303,6 +304,8 @@ Possible channels include:
 | electricalenergymeasurement-periodicenergyimported-energy           | Number:Energy            | Periodic Energy Imported     | The periodic energy imported measurement                                                                                                                                                                                                                             | Energy           | true     | %.1f %unit% |                                                                                                                                                                      |
 | electricalpowermeasurement-activecurrent                            | Number:ElectricCurrent   | Active Current               | The active current measurement in amperes                                                                                                                                                                                                                            | Energy           | true     | %.1f %unit% |                                                                                                                                                                      |
 | electricalpowermeasurement-activepower                              | Number:Power             | Active Power                 | The active power measurement in watts                                                                                                                                                                                                                                | Energy           | true     | %.1f %unit% |                                                                                                                                                                      |
+| electricalpowermeasurement-rmscurrent                               | Number:ElectricCurrent   | RMS Current                  | The RMS current measurement in amperes                                                                                                                                                                                                                               | Energy           | true     | %.1f %unit% |                                                                                                                                                                      |
+| electricalpowermeasurement-rmsvoltage                               | Number:ElectricPotential | RMS Voltage                  | The RMS voltage measurement in volts                                                                                                                                                                                                                                 | Energy           | true     | %.2f %unit% |                                                                                                                                                                      |
 | electricalpowermeasurement-voltage                                  | Number:ElectricPotential | Voltage                      | The voltage measurement in volts                                                                                                                                                                                                                                     | Energy           | true     | %.2f %unit% |                                                                                                                                                                      |
 | fancontrol-fanmode                                                  | Number                   | Fan Mode                     | Set the fan mode                                                                                                                                                                                                                                                     | HVAC             |          |             | 0=Off, 1=Low, 2=Medium, 3=High, 4=On, 5=Auto                                                                                                                         |
 | fancontrol-mode                                                     | Number                   | Fan Control Mode             | The current mode of the fan                                                                                                                                                                                                                                          | HVAC             |          |             |                                                                                                                                                                      |
@@ -436,6 +439,20 @@ Other device types may be supported, but with limited or missing functionality.
 | Solar Power                   | 0x0017           | Electrical Power Measurement (0x0090), Electrical Energy Measurement (0x0091)                                                                         |
 | Battery Storage               | 0x0018           | Electrical Power Measurement (0x0090), Electrical Energy Measurement (0x0091), Power Source (0x002F)                                                  |
 | Thread Border Router          | 0x0091           | Thread Network Diagnostics (0x0035), Thread Border Router Management (0x0452)                                                                         |
+
+## Light Transition Time
+
+Transition times are in seconds.
+
+| Setting                        | Where                                                                                     | Description                                                                                              |
+|--------------------------------|-------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------|
+| Device Default Transition Time | Channel config `defaultTransitionTime` on the level channel, or color channel if no level | Stored on the device. Used by all light channels on this endpoint. Only shown if the device supports it. |
+| Transition Time                | Channel config `transitionTime` on the level, color and color temperature channels        | Overrides the device default.                                                                            |
+
+ON, OFF and 0% brightness commands to lights use the device's ON or OFF transition time when available, with the device default as the fallback.
+
+openHAB writes its Device Default Transition Time to the device when it connects.
+This replaces any change made by another controller while openHAB was disconnected.
 
 ## Door Lock Management
 

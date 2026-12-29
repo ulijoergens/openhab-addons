@@ -200,7 +200,7 @@ If you do not specify any of these, the binding will use the default which shoul
 | `ffmpegInput`| Best if this stream is in H.264 format and can be RTSP or HTTP URLs. Leave this blank to use the auto detected RTSP address for ONVIF cameras. |
 | `ffmpegInputOptions` | Allows you to specify any options before the -i on the commands for FFmpeg. If you have an ESP32 camera that only has a mjpeg stream then make this equal `-f mjpeg`. |
 | `ffmpegLocation`| The full path including the filename for where you have installed FFmpeg. The default should work for most Linux installs but if using windows use this format: `c:\ffmpeg\bin\ffmpeg.exe` |
-| `ffmpegOutput`| The full path to a unique folder (different for each camera) where FFmpeg has the ability to write files to ending with a slash. If you leave this blank, the binding will automatically use `$OPENHAB_USERDATA/ipcamera/UID`. See here for where this is located on your installation, <https://www.openhab.org/docs/installation/#getting-installation-info> |
+| `ffmpegOutput`| The full path to a unique folder (different for each camera) where FFmpeg has the ability to write files to ending with a slash. If you leave this blank, the binding will automatically use `$OPENHAB_USERDATA/ipcamera/UID`. See here for where this is located on your installation, </docs/installation/#getting-installation-info> |
 | `hlsOutOptions`| This gives you direct access to specify your own FFmpeg options to be used. Default: `-strict -2 -f lavfi -i aevalsrc=0 -acodec aac -vcodec copy -hls_flags delete_segments -hls_time 2 -hls_list_size 4` |
 | `gifOutOptions`| This gives you direct access to specify your own FFmpeg options to be used for animated GIF files. Default: `-r 2 -filter_complex scale=-2:360:flags=lanczos,setpts=0.5*PTS,split[o1][o2];[o1]palettegen[p];[o2]fifo[o3];[o3][p]paletteuse` |
 | `mjpegOptions` | Allows you to change the settings for creating a MJPEG stream from RTSP using FFmpeg. Possible reasons to change this would be to rotate or re-scale the picture from the camera, change the JPG compression for better quality or the FPS rate. |
@@ -320,7 +320,7 @@ To test your cameras compatibility and also to create some preset locations, use
 Not all ONVIF cameras work with all of the methods, so testing first to confirm what works is a good idea and the presets can not be created with the binding, only loaded after they are already created in a program like ODM.
 After creating new or changing existing presets, it is necessary to send the REFRESH command to the `gotoPreset` channel or you can restart the binding if that is easier.
 You can create names using the mappings feature of the selection element.
-See docs here <https://www.openhab.org/docs/configuration/sitemaps.html#mappings>
+See docs here </docs/configuration/sitemaps.html#mappings>
 
 Moving the camera using _Relative_ or _Continuous_ (config `ptzContinuous` must be true) movements can be done by sending the INCREASE and DECREASE commands to the Pan, Tilt and Zoom channels.
 The OFF command (to any of the PTZ channels) will stop the cameras movements in the case of continuous being selected.
@@ -397,7 +397,7 @@ If the camera answers "please login first", the binding requests a new token aft
 ## FFmpeg Motion and Audio Alarms
 
 Any camera can use FFmpeg to create either a `ffmpegMotionAlarm` or `audioAlarm`.
-Before using this feature, consider if the <https://www.openhab.org/addons/bindings/ftpupload/> is better used if your camera can upload to a FTP (binding can creates a virtual FTP so you don't need one).
+Before using this feature, consider if the [FTP Upload binding](/addons/bindings/ftpupload/) is better used if your camera can upload to a FTP (binding can creates a virtual FTP so you don't need one).
 A Zwave or Zigbee PIR sensor is another way to save the CPU load this feature creates.
 
 Even if your camera has a motion alarm, you may find that it does not provide enough flexibility to ignore moving trees, or have its sensitivity adjusted on the fly to reduce its sensitivity during rain.
@@ -462,9 +462,16 @@ sudo apt update && sudo apt install ffmpeg
 ```
 
 **IMPORTANT:**
-The binding has its own file server that works by allowing access to the snapshot and video streams with no user/password for requests that come from an IP located in the `ipWhitelist`. Incoming ONVIF event notifications are accepted from the configured camera IP address and from IPs in the `ipWhitelist`.
-Requests from external IPs or internal requests that are not on the `ipWhitelist` will fail to get any answer.
-If you prefer to use your own firewall instead, you can also choose to make the `ipWhitelist` equal "DISABLE" and then all internal IPs will have access.
+The binding serves snapshots, recordings and video streams through openHAB. These requests follow openHAB API Security, including Implicit User Role and Trusted Networks.
+When credentials are required, use HTTPS and an openHAB API token (use the token as the username and leave the password empty in a browser login dialog).
+Media requests that include credentials over HTTP are rejected, including when anonymous access is allowed.
+If you configure an `ipWhitelist`, it additionally restricts media access to the listed addresses. Setting it to `DISABLE` removes that IP restriction.
+
+Incoming ONVIF and Instar notifications are accepted from the configured camera IP address, an address resolved for the configured camera hostname, or an explicitly listed IP address.
+If a notification arrives from a different address, such as an NVR or a NAT address, add that source to `ipWhitelist`. The same list must also include any clients that need to view the media.
+The `DISABLE` setting previously allowed callbacks from any address.
+
+FFmpeg's default JPEG upload uses the `image2` muxer with `protocol_opts`, available in upstream FFmpeg 4.3 and later. This affects FFmpeg-generated snapshots and MJPEG streams.
 
 There are multiple ways to get a moving picture, to use them just enter the URL into any browser using `http://openHAB:8080/ipcamera/{cameraUID}/name.format` replacing the name.format with one of the options that are listed below:
 
@@ -665,6 +672,9 @@ String FrontDoorCamHlsUrl "Front Door" { channel="ipcamera:ONVIF:FrontDoor:hlsUr
 ```
 
 The second method is by using the Chromecast Binding and by sending the URL you wish to cast to the `playuri` channel.
+Camera group channels now publish relative paths such as `/ipcamera/{groupUID}/ipcamera.m3u8`. If a rule sends a group channel value to `playuri`, resolve it against an openHAB URL that the Chromecast device can reach.
+Chromecast fetches the media itself. If the player cannot supply openHAB credentials, the media request must be permitted by the Implicit User Role or Trusted Networks setting for the player's connection.
+Main UI sign-in does not supply credentials to a separate player fetching a media URL.
 You can cast the ipcamera.jpg (static picture), ipcamera.gif (looping moving picture), and ipcamera.m3u8 (aka HLS) for a non stop stream that uses low CPU and can also contain audio.
 
 Example:

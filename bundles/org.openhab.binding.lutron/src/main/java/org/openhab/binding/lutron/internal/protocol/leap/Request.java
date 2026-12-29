@@ -12,11 +12,14 @@
  */
 package org.openhab.binding.lutron.internal.protocol.leap;
 
+import java.util.UUID;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.binding.lutron.internal.protocol.FanSpeedType;
 import org.openhab.binding.lutron.internal.protocol.leap.dto.LeapRequest;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
 
 /**
  * Contains static methods for constructing LEAP messages
@@ -26,6 +29,10 @@ import com.google.gson.Gson;
 @NonNullByDefault
 public class Request {
     public static final String BUTTON_GROUP_URL = "/buttongroup";
+    public static final String DEVICE_STATUS_TAG_PREFIX = "openhab-device-status-";
+    public static final String DEVICE_URL = "/device";
+    public static final String THIS_DEVICE_URL = "/device?where=IsThisDevice:true";
+    public static final String OTHER_DEVICES_URL = "/device?where=IsThisDevice:false";
 
     public static String goToLevel(int zone, int value) {
         String request = """
@@ -111,6 +118,21 @@ public class Request {
         return gson.toJson(leapRequest);
     }
 
+    /**
+     * Builds a read request for the next page of a paged response. The paging object is sent back as the bridge
+     * returned it, and the tag lets the reply be recognized as a continuation.
+     */
+    public static String nextPage(String url, JsonObject paging, String clientTag) {
+        LeapRequest leapRequest = new LeapRequest();
+        leapRequest.communiqueType = CommuniqueType.READREQUEST.toString();
+        leapRequest.header = new LeapRequest.Header();
+        leapRequest.header.url = url;
+        leapRequest.header.clientTag = clientTag;
+        leapRequest.header.paging = paging;
+
+        return new Gson().toJson(leapRequest);
+    }
+
     public static String ping() {
         return request(CommuniqueType.READREQUEST, "/server/1/status/ping");
     }
@@ -120,13 +142,11 @@ public class Request {
     }
 
     public static String getDevices(boolean thisDevice) {
-        String url = String.format("where=IsThisDevice:%s", (thisDevice) ? "true" : "false");
-
-        return getDevices(url);
+        return request(CommuniqueType.READREQUEST, thisDevice ? THIS_DEVICE_URL : OTHER_DEVICES_URL);
     }
 
     public static String getDevices(String predicate) {
-        String url = "/device";
+        String url = DEVICE_URL;
         if (!predicate.isEmpty()) {
             url = String.format("%s?%s", url, predicate);
         }
@@ -181,5 +201,40 @@ public class Request {
 
     public static String subscribeAreaStatus() {
         return request(CommuniqueType.SUBSCRIBEREQUEST, "/area/status");
+    }
+
+    public static String getAwayStatus() {
+        return request(CommuniqueType.READREQUEST, "/system/away/1/status");
+    }
+
+    public static String subscribeAwayStatus() {
+        return request(CommuniqueType.SUBSCRIBEREQUEST, "/system/away/1/status");
+    }
+
+    public static String setAwayStatus(boolean enabled) {
+        String request = """
+                {"CommuniqueType": "UpdateRequest",\
+                "Header": {"Url": "/system/away/1/status"},\
+                "Body": {"AwayStatus": {"EnabledState": "%s"}}}\
+                """;
+        return String.format(request, enabled ? "Enabled" : "Disabled");
+    }
+
+    /**
+     * Reads the status of every device. The tag marks the response as the complete list, because the bridge sends
+     * pushes for a subscription to /device/status in the same form but with only the devices that changed.
+     */
+    public static String getDeviceStatuses() {
+        LeapRequest leapRequest = new LeapRequest();
+        leapRequest.communiqueType = CommuniqueType.READREQUEST.toString();
+        leapRequest.header = new LeapRequest.Header();
+        leapRequest.header.url = "/device/status";
+        // A tag must not be used twice on a connection, so each read gets its own
+        leapRequest.header.clientTag = DEVICE_STATUS_TAG_PREFIX + UUID.randomUUID();
+        return new Gson().toJson(leapRequest);
+    }
+
+    public static String subscribeDeviceStatus() {
+        return request(CommuniqueType.SUBSCRIBEREQUEST, "/device/status");
     }
 }

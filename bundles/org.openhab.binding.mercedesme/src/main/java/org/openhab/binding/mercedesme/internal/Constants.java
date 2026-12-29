@@ -155,6 +155,7 @@ public class Constants {
     public static final String MB_KEY_FEATURE_AUX_HEAT = "featureAuxHeat";
     public static final String MB_KEY_COMMAND_ZEV_PRECONDITIONING_START = "commandZevPreconditioningStart";
     public static final String MB_KEY_COMMAND_ZEV_PRECONDITION_CONFIGURE = "commandZevPreconditionConfigure";
+    public static final String MB_KEY_COMMAND_TEMPERATURE_CONFIGURE = "commandTemperatureConfigure";
     public static final String MB_KEY_COMMAND_DOORS_LOCK = "commandDoorsLock";
     public static final String MB_KEY_COMMAND_WINDOWS_OPEN = "commandWindowsOpen";
     public static final String MB_KEY_COMMAND_ENGINE_START = "commandEngineStart";
@@ -247,6 +248,11 @@ public class Constants {
     public static final String OH_CHANNEL_LOCK = "lock";
     public static final String OH_CHANNEL_MILEAGE = "mileage";
     public static final String OH_CHANNEL_TEMPERATURE = "temperature";
+    public static final String OH_CHANNEL_TEMPERATURE_FRONT_LEFT = "temp-front-left";
+    public static final String OH_CHANNEL_TEMPERATURE_FRONT_RIGHT = "temp-front-right";
+    public static final String OH_CHANNEL_TEMPERATURE_REAR_LEFT = "temp-rear-left";
+    public static final String OH_CHANNEL_TEMPERATURE_REAR_RIGHT = "temp-rear-right";
+    public static final String OH_CHANNEL_TEMPERATURE_VEHICLE = "temp-vehicle";
     public static final String OH_CHANNEL_AUX_HEAT = "aux-heat";
     public static final String OH_CHANNEL_ZONE = "zone";
     public static final String OH_CHANNEL_SIGNAL = "signal";
@@ -254,6 +260,9 @@ public class Constants {
     public static final String OH_CHANNEL_MAX_SOC = "max-soc";
     public static final String OH_CHANNEL_PROGRAM = "program";
     public static final String OH_CHANNEL_CMD_LAST_UPDATE = "cmd-last-update";
+    public static final String OH_CHANNEL_CMD_RESULT = "cmd-result";
+    public static final String OH_CHANNEL_CMD_ID = "cmd-id";
+    public static final String OH_CHANNEL_CMD_ERROR = "cmd-error";
     public static final String OH_CHANNEL_CMD_STATE = "cmd-state";
     public static final String OH_CHANNEL_CMD_NAME = "cmd-name";
     public static final String OH_CHANNEL_PROTO_UPDATE = "proto-update";

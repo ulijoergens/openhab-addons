@@ -13,6 +13,7 @@
 package org.openhab.binding.homeassistant.internal;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -27,6 +28,7 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.PolyglotException;
 import org.graalvm.polyglot.Value;
+import org.graalvm.polyglot.proxy.ProxyExecutable;
 import org.graalvm.python.embedding.GraalPyResources;
 import org.graalvm.python.embedding.VirtualFileSystem;
 import org.openhab.binding.homeassistant.internal.config.dto.MqttComponentConfig;
@@ -41,6 +43,7 @@ import org.slf4j.LoggerFactory;
  * Centralizes all calls into python to ensure thread safety and a single cached context
  *
  * @author Cody Cutrer - Initial contribution
+ * @author Cody Cutrer - MQTT payload encoding
  */
 @NonNullByDefault
 @Component(service = HomeAssistantPythonBridge.class)
@@ -49,8 +52,8 @@ public class HomeAssistantPythonBridge {
     private final Logger logger = LoggerFactory.getLogger(HomeAssistantPythonBridge.class);
     private final Context context;
     private final Value newRawTemplateMeth, newCommandTemplateMeth, newValueTemplateMeth, renderCommandTemplateMeth,
-            renderValueTemplateMeth, renderCommandTemplateWithVariablesMeth, renderValueTemplateWithVariablesMeth,
-            processDiscoveryConfigMeth, listMeth;
+            renderValueTemplateMeth, renderCommandTemplateWithVariablesMeth, parseTemporalStateMeth,
+            processDiscoveryConfigMeth, listMeth, decodePayloadMeth, encodePayloadMeth;
 
     @Activate
     public HomeAssistantPythonBridge() {
@@ -71,6 +74,7 @@ public class HomeAssistantPythonBridge {
                 """
                         # we need to set up the path just like it would have been set up on Linux, even if we're
                         # on Windows
+                        from datetime import date, datetime, time
                         import os
                         import sys
 
@@ -83,6 +87,12 @@ public class HomeAssistantPythonBridge {
                         if os.sep != '/':
                             sys.path.append(os.path.join(sys.prefix, "lib", "python%d.%d" % sys.version_info[:2], "site-packages"))
 
+                        # dateutil.tz only tolerates an ImportError from its Windows registry support, but on GraalPy
+                        # for Windows that module fails otherwise (ctypes needs the NFI native backend, and winreg
+                        # lacks ConnectRegistry). Blocking it makes dateutil fall back as it does on other platforms.
+                        sys.modules['dateutil.tz.win'] = None
+
+                        from dateutil.parser import parse
                         from homeassistant.helpers.template import Template
                         from homeassistant.components.mqtt.models import MqttCommandTemplate, MqttValueTemplate
                         from homeassistant.components.mqtt.discovery import process_discovery_config
@@ -93,20 +103,50 @@ public class HomeAssistantPythonBridge {
                         def new_command_template(template):
                             return MqttCommandTemplate(template)
 
-                        def render_command_template(template, value):
-                            return template.render(value=value)
+                        def render_command_template(template, value, raw, temporal_type=None):
+                            variables = None
+                            if temporal_type is not None:
+                                parser = {"date": date, "datetime": datetime, "time": time}[temporal_type]
+                                variables = {"value": parser.fromisoformat(str(value))}
+                            return render_command_template_with_variables(template, value, raw, variables)
 
-                        def render_command_template_with_variables(template, value, variables):
-                            return template.render(value=value, variables=variables)
+                        def parse_temporal_state(payload, temporal_type):
+                            try:
+                                value = parse(payload)
+                            except (ValueError, OverflowError):
+                                return None
+                            if temporal_type == "DATE":
+                                value = value.date()
+                            elif temporal_type == "TIME":
+                                value = value.time()
+                            return value.isoformat()
+
+                        def render_command_template_with_variables(template, value, raw, variables):
+                            result = template.render(value=value, variables=variables)
+                            if raw:
+                                return result.decode("latin-1") if isinstance(result, bytes) else None
+                            return result
 
                         def new_value_template(template):
                             return MqttValueTemplate(template)
 
-                        def render_value_template(template, payload, default):
-                            return template.render_with_possible_json_value(payload=payload, default=default)
+                        def render_value_template(template, payload, default, raw, variables=None):
+                            if raw:
+                                payload = payload.encode("latin-1")
+                            result = template.render_with_possible_json_value(payload=payload, default=default, variables=variables)
+                            return result.decode("latin-1") if isinstance(result, (bytes, bytearray)) else result
 
-                        def render_value_template_with_variables(template, payload, default, variables):
-                            return template.render_with_possible_json_value(payload=payload, default=default, variables=variables)
+                        def decode_payload(payload, encoding):
+                            try:
+                                return payload.encode("latin-1").decode(encoding)
+                            except (LookupError, UnicodeError):
+                                return None
+
+                        def encode_payload(payload, encoding):
+                            try:
+                                return payload.encode(encoding).decode("latin-1")
+                            except (LookupError, UnicodeError):
+                                return None
                         """);
 
         newRawTemplateMeth = bindings.getMember("new_raw_template");
@@ -115,7 +155,9 @@ public class HomeAssistantPythonBridge {
         renderCommandTemplateWithVariablesMeth = bindings.getMember("render_command_template_with_variables");
         newValueTemplateMeth = bindings.getMember("new_value_template");
         renderValueTemplateMeth = bindings.getMember("render_value_template");
-        renderValueTemplateWithVariablesMeth = bindings.getMember("render_value_template_with_variables");
+        decodePayloadMeth = bindings.getMember("decode_payload");
+        encodePayloadMeth = bindings.getMember("encode_payload");
+        parseTemporalStateMeth = bindings.getMember("parse_temporal_state");
         processDiscoveryConfigMeth = bindings.getMember("process_discovery_config");
         listMeth = bindings.getMember("list");
     }
@@ -128,31 +170,63 @@ public class HomeAssistantPythonBridge {
         return newCommandTemplateMeth.execute(template);
     }
 
-    public String renderCommandTemplate(Value template, Object value) {
-        return renderCommandTemplateMeth.execute(template, value).asString();
+    @Nullable
+    Object renderCommandTemplate(Value template, Object value, boolean raw, @Nullable String temporalType) {
+        return commandResult(renderCommandTemplateMeth.execute(template, value, raw, temporalType), raw);
     }
 
-    public String renderCommandTemplate(Value template, Object value, Map<String, @Nullable Object> variables) {
-        return renderCommandTemplateWithVariablesMeth.execute(template, value, variables).asString();
+    public @Nullable String parseTemporalState(String payload, String temporalType) {
+        Value parsed = parseTemporalStateMeth.execute(payload, temporalType);
+        return parsed.isNull() ? null : parsed.asString();
+    }
+
+    @Nullable
+    Object renderCommandTemplate(Value template, Object value, boolean raw, Map<String, @Nullable Object> variables) {
+        return commandResult(renderCommandTemplateWithVariablesMeth.execute(template, value, raw, variables), raw);
+    }
+
+    private static @Nullable Object commandResult(Value result, boolean raw) {
+        if (result.isNull()) {
+            return null;
+        }
+        // Python uses Latin-1 to carry verified bytes through the polyglot string API.
+        String text = result.asString();
+        return raw ? text.getBytes(StandardCharsets.ISO_8859_1) : text;
     }
 
     public Value newValueTemplate(Value template) {
         return newValueTemplateMeth.execute(template);
     }
 
-    public String renderValueTemplate(Value template, Object payload, String defaultValue) {
-        return renderValueTemplateMeth.execute(template, payload, defaultValue).asString();
+    String renderValueTemplate(Value template, Object payload, String defaultValue, boolean raw) {
+        return renderValueTemplateMeth.execute(template, payload, defaultValue, raw).asString();
     }
 
-    public String renderValueTemplate(Value template, Object payload, String defaultValue,
+    @Nullable
+    String decodePayload(String payload, String encoding) {
+        return decodePayloadMeth.execute(payload, encoding).asString();
+    }
+
+    @Nullable
+    String encodePayload(String payload, String encoding) {
+        return encodePayloadMeth.execute(payload, encoding).asString();
+    }
+
+    String renderValueTemplate(Value template, Object payload, String defaultValue, boolean raw,
             Map<String, @Nullable Object> variables) {
-        return renderValueTemplateWithVariablesMeth.execute(template, payload, defaultValue, variables).asString();
+        return renderValueTemplateMeth.execute(template, payload, defaultValue, raw, variables).asString();
     }
 
     public List<MqttComponentConfig> processDiscoveryConfig(String topic, String payload) {
+        ProxyExecutable onUnsupportedComponent = args -> {
+            logger.debug("Skipping component {} with unsupported type {} in Home Assistant device discovery on {}",
+                    args[0].asString(), args[1].asString(), topic);
+            return null;
+        };
         try {
             @SuppressWarnings("unchecked")
-            List<Value> configs = (List<Value>) toJava(processDiscoveryConfigMeth.execute(topic, payload));
+            List<Value> configs = (List<Value>) toJava(
+                    processDiscoveryConfigMeth.execute(topic, payload, onUnsupportedComponent));
             if (configs == null || configs.isEmpty()) {
                 throw new ConfigurationException("Invalid configuration");
             }

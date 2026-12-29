@@ -77,7 +77,7 @@ class VehicleHandlerTest {
     public static final int GROUP_COUNT = 12;
 
     public static final int ECOSCORE_UPDATE_COUNT = 4;
-    public static final int HVAC_UPDATE_COUNT = 9;
+    public static final int HVAC_UPDATE_COUNT = 14;
     public static final int POSITIONING_UPDATE_COUNT = 3;
 
     // 78 instead of 77: the full update also clears the service-distance channel because this vehicle reports days
@@ -103,6 +103,7 @@ class VehicleHandlerTest {
                 mock(ChannelTypeI18nLocalizationService.class));
         VehicleHandler vh = new VehicleHandler(thingMock, new LocationProviderMock(), commandOptionMock, patternMock);
         vh.accountHandler = ahm;
+        useManualTimers(vh);
         VehicleConfiguration vehicleConfig = new VehicleConfiguration();
         vh.config = vehicleConfig;
         ThingCallbackListener updateListener = new ThingCallbackListener();
@@ -124,6 +125,7 @@ class VehicleHandlerTest {
         VehicleHandler vh = new VehicleHandler(thingMock, new LocationProviderMock(),
                 mock(MercedesMeCommandOptionProvider.class), mock(MercedesMeStateOptionProvider.class));
         vh.accountHandler = ahm;
+        useManualTimers(vh);
         VehicleConfiguration vehicleConfig = new VehicleConfiguration();
         vh.config = vehicleConfig;
         ThingCallbackListener updateListener = new ThingCallbackListener();
@@ -133,6 +135,12 @@ class VehicleHandlerTest {
         instances.put(VehicleHandler.class.getCanonicalName(), vh);
         instances.put(AccountHandlerMock.class.getCanonicalName(), ahm);
         return instances;
+    }
+
+    /** Keeps the 120 s and 600 s limits of recorded commands off the shared thread pool. */
+    private static void useManualTimers(VehicleHandler handler) {
+        ManualScheduler scheduler = new ManualScheduler();
+        handler.setCommandTimers(scheduler.executor, scheduler::nanoTime);
     }
 
     private static String loadRaw(String filename) {
@@ -720,11 +728,12 @@ class VehicleHandlerTest {
         Thing thingMock = mock(Thing.class);
         when(thingMock.getThingTypeUID()).thenReturn(Constants.THING_TYPE_BEV);
         when(thingMock.getUID()).thenReturn(new ThingUID("test", Constants.BEV));
-        when(thingMock.getProperties()).thenReturn(Map.of(MB_KEY_COMMAND_ZEV_PRECONDITION_CONFIGURE, "true"));
+        when(thingMock.getProperties()).thenReturn(Map.of(MB_KEY_COMMAND_TEMPERATURE_CONFIGURE, "true"));
         AccountHandlerMock ahm = new AccountHandlerMock();
         VehicleHandler vh = new VehicleHandler(thingMock, new LocationProviderMock(),
                 mock(MercedesMeCommandOptionProvider.class), mock(MercedesMeStateOptionProvider.class));
         vh.accountHandler = ahm;
+        useManualTimers(vh);
         VehicleConfiguration vehicleConfig = new VehicleConfiguration();
         vh.config = vehicleConfig;
         ThingCallbackListener updateListener = new ThingCallbackListener();
@@ -739,9 +748,26 @@ class VehicleHandlerTest {
         vh.handleCommand(cuid, QuantityType.valueOf("18 °C"));
         assertEquals("frontLeft", ahm.getCommand().get("zone").toString(), "Zone Selection");
         assertEquals(18, ahm.getCommand().getDouble("temperature_in_celsius"), "Temperature Selection");
+        vh.handleCommand(cuid, QuantityType.valueOf("20.5 °C"));
+        assertEquals("frontLeft", ahm.getCommand().get("zone").toString(), "Zone Selection");
+        assertEquals(20.5, ahm.getCommand().getDouble("temperature_in_celsius"), "Half Degree Temperature Selection");
+        // values off the half degree grid must be rounded, not merely cast to double
+        vh.handleCommand(cuid, QuantityType.valueOf("20.1 °C"));
+        assertEquals(20.0, ahm.getCommand().getDouble("temperature_in_celsius"), "20.1 °C rounds to 20.0 °C");
+        vh.handleCommand(cuid, QuantityType.valueOf("20.6 °C"));
+        assertEquals(20.5, ahm.getCommand().getDouble("temperature_in_celsius"), "20.6 °C rounds to 20.5 °C");
+        vh.handleCommand(cuid, QuantityType.valueOf("20.9 °C"));
+        assertEquals(21.0, ahm.getCommand().getDouble("temperature_in_celsius"), "20.9 °C rounds to 21.0 °C");
+        vh.handleCommand(cuid, QuantityType.valueOf("20.25 °C"));
+        assertEquals(20.5, ahm.getCommand().getDouble("temperature_in_celsius"), "Ties round half up");
         vh.handleCommand(cuid, QuantityType.valueOf("80 °F"));
         assertEquals("frontLeft", ahm.getCommand().get("zone").toString(), "Zone Selection");
-        assertEquals(26, ahm.getCommand().getDouble("temperature_in_celsius"), "Temperature Selection");
+        // 80 °F = 26.67 °C, rounded to nearest half degree
+        assertEquals(26.5, ahm.getCommand().getDouble("temperature_in_celsius"), "Temperature Selection");
+        vh.handleCommand(cuid, QuantityType.valueOf("60 °F"));
+        assertEquals(15.5, ahm.getCommand().getDouble("temperature_in_celsius"), "60 °F rounds to 15.5 °C");
+        vh.handleCommand(cuid, QuantityType.valueOf("84 °F"));
+        assertEquals(29.0, ahm.getCommand().getDouble("temperature_in_celsius"), "84 °F rounds to 29.0 °C");
     }
 
     @Test
@@ -754,6 +780,7 @@ class VehicleHandlerTest {
         VehicleHandler vh = new VehicleHandler(thingMock, new LocationProviderMock(),
                 mock(MercedesMeCommandOptionProvider.class), mock(MercedesMeStateOptionProvider.class));
         vh.accountHandler = ahm;
+        useManualTimers(vh);
         VehicleConfiguration vehicleConfig = new VehicleConfiguration();
         vh.config = vehicleConfig;
         ThingCallbackListener updateListener = new ThingCallbackListener();
@@ -791,6 +818,7 @@ class VehicleHandlerTest {
         VehicleHandler vh = new VehicleHandler(thingMock, new LocationProviderMock(),
                 mock(MercedesMeCommandOptionProvider.class), mock(MercedesMeStateOptionProvider.class));
         vh.accountHandler = ahm;
+        useManualTimers(vh);
         VehicleConfiguration vehicleConfig = new VehicleConfiguration();
         vh.config = vehicleConfig;
         ThingCallbackListener updateListener = new ThingCallbackListener();
@@ -982,6 +1010,7 @@ class VehicleHandlerTest {
         VehicleHandler vHandler = new VehicleHandler(thingMock, new LocationProviderMock(),
                 mock(MercedesMeCommandOptionProvider.class), mock(MercedesMeStateOptionProvider.class));
         vHandler.accountHandler = ahm;
+        useManualTimers(vHandler);
         VehicleConfiguration vehicleConfig = new VehicleConfiguration();
         vHandler.config = vehicleConfig;
         ThingCallbackListener updateListener = new ThingCallbackListener();
@@ -1033,5 +1062,53 @@ class VehicleHandlerTest {
 
         // no exception means the missing account is ignored instead of breaking the rule
         vHandler.forceUpdate();
+    }
+
+    private void assertChargeFlapAndCoupler(String fixture, String flap, String coupler, String lock) {
+        Map<String, Object> instances = createBEV();
+        ThingCallbackListener updateListener = (ThingCallbackListener) instances
+                .get(ThingCallbackListener.class.getCanonicalName());
+        VehicleHandler vHandler = (VehicleHandler) instances.get(VehicleHandler.class.getCanonicalName());
+        assertNotNull(updateListener);
+        assertNotNull(vHandler);
+
+        String raw = loadRaw("src/test/resources/vehiclestatusupdates/" + fixture);
+        vHandler.enqueueUpdate(ProtoConverter.raw2Proto(raw, true));
+        updateListener.waitForUpdates();
+
+        assertEquals(flap, updateListener.getResponse("test::bev:charge#charge-flap").toFullString(),
+                fixture + " Charge Flap");
+        assertEquals(coupler, updateListener.getResponse("test::bev:charge#coupler-ac").toFullString(),
+                fixture + " Coupler AC");
+        assertEquals(lock, updateListener.getResponse("test::bev:charge#coupler-lock").toFullString(),
+                fixture + " Coupler Lock");
+    }
+
+    /**
+     * Newer vehicles report charge flap and inlet as lists. The channels must show the same numbers as for vehicles
+     * which report the single attributes.
+     */
+    @Test
+    public void testChargeFlapAndCouplerFromListsClosedUnplugged() {
+        // CLA 250.raw: flap closed (1), cable not plugged (2), inlet unlocked (1)
+        assertChargeFlapAndCoupler("CLA 250.raw", "1", "2", "1");
+    }
+
+    @Test
+    public void testChargeFlapAndCouplerFromListsOpenPlugged() {
+        // GLB 250.raw: flap open (0), cable plugged (0), inlet locked (0)
+        assertChargeFlapAndCoupler("GLB 250.raw", "0", "0", "0");
+    }
+
+    @Test
+    public void testChargeFlapAndCouplerFromListsGlcEq() {
+        // GLC EQ.raw (MB.OS) reports only the lists: flap open (0), cable plugged (0), inlet locked (0)
+        assertChargeFlapAndCoupler("GLC EQ.raw", "0", "0", "0");
+    }
+
+    @Test
+    public void testChargeFlapAndCouplerFromSingleAttributes() {
+        // vsu-eqa-2.raw reports the single attributes: flap closed (1), not plugged (2), unlocked (1)
+        assertChargeFlapAndCoupler("vsu-eqa-2.raw", "1", "2", "1");
     }
 }

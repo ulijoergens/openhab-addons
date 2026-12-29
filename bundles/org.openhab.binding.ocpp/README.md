@@ -21,7 +21,7 @@ When a known charge point reports a connector for the first time, that `connecto
 There is no active scan; point your charger at `ws://<openhab-host>:<port>/<chargePointId>` and it will show up.
 
 You do not need to know the charge point id in advance: connect the charger and it appears in the inbox under its real id, ready to accept.
-Only if it never shows up, set the binding's log level to `DEBUG` (see [Logging](https://www.openhab.org/docs/administration/logging.html)) and look for the `Charger connected: id=...` line — it prints the exact id the charger dialed, which helps track down a URL or connection problem.
+Only if it never shows up, set the binding's log level to `DEBUG` (see [Logging](/docs/administration/logging.html)) and look for the `Charger connected: id=...` line — it prints the exact id the charger dialed, which helps track down a URL or connection problem.
 The id is whatever path the charger appends to its backend URL — often its serial number — so it is easiest to read it back here rather than hunt for it in the charger's own settings.
 
 ## Thing Configuration
@@ -69,6 +69,7 @@ For the charger's own offline authorization cache, see the `chargepoint` `local-
 | --------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- | -------- | -------- |
 | connectorId           | integer | OCPP connector number (1..N)                                                                                                                                       | 1       | no       | no       |
 | forceTxDefaultProfile | boolean | Always send the charge limit as a TxDefaultProfile, even during a transaction. Needed for chargers that reject a TxProfile outside one                             | false   | no       | yes      |
+| profilePurpose        | text    | `auto` (TxProfile during a transaction, TxDefaultProfile outside one) or `ChargePointMaxProfile` (the limit as the charger's maximum on connector 0). See below          | auto    | no       | yes      |
 | profileMinIntervalMs  | integer | Minimum spacing (ms) between SetChargingProfile sends; rapid changes are coalesced. 0 disables                                                                     | 0       | no       | yes      |
 | startLimit            | decimal | Current (A) every new charge starts at: when a charge ends the connector goes back to it with pause off. Empty carries the last limit and pause over               | (empty) | no       | yes      |
 | hardwareMaxCurrentKey | text    | Vendor ChangeConfiguration key backing the `hardware-max-current` channel. Empty disables that channel                                                             | (empty) | no       | yes      |
@@ -76,16 +77,31 @@ For the charger's own offline authorization cache, see the `chargepoint` `local-
 | refreshInterval       | integer | Poll this connector for MeterValues every N seconds via TriggerMessage. 0 disables polling                                                                         | 0       | no       | yes      |
 | nominalVoltage        | decimal | Line voltage for converting an amps charge-limit to watts on a charger that only accepts a power limit (W = A×V×phases)                                            | 230     | no       | yes      |
 | phases                | integer | Phases assumed in that amps→watts conversion — 1 single-phase, 3 three-phase                                                                                       | 1       | no       | yes      |
+| disableSmartCharging  | boolean | Never send a SetChargingProfile; charge-limit, power-limit, number-phases and pause do nothing. For a charger that refuses every profile                           | false   | no       | yes      |
 | stuckStateRecovery    | boolean | Send an UnlockConnector if the connector stays in a transient state (Preparing/Finishing) for more than 120 s. Off by default; enable only for a charger known to wedge there | false   | no       | yes      |
 | remoteStartRetries    | integer | Retry a RemoteStart the charger does not answer, this many times. 0 disables. For a charger that drops the first start request but accepts a retry                 | 0       | no       | yes      |
 
 Most connectors need no configuration beyond `connectorId`.
 The rest cover specific charger behaviors.
 `forceTxDefaultProfile` is for chargers that reject a `TxProfile` when no transaction is active — a Phoenix CHARX does: the charge limit is then sent as a `TxDefaultProfile`, which such chargers accept and apply through their own load management.
+`profilePurpose` set to `ChargePointMaxProfile` is for chargers that accept a `TxDefaultProfile` and never apply it — an EN+ charger on firmware V1.10.311 does this, and also rejects a `TxProfile`.
+The limit then goes out as a `ChargePointMaxProfile` on connector 0, OCPP's maximum for the whole charger, which such a charger applies within a minute, during a charge too.
+It caps the whole charger, so on a charger with two connectors both share the one limit.
+Set it on one connector only: a second connector of the same charger set to it sends no limit, and the log says which connector keeps it.
+It stays in the charger after the charge, until `clear-limit` removes it, so send `clear-limit` before switching back to `auto`.
+A limit of 0 does not stop a charge in this mode, so `pause`, a `charge-limit` of 0 and a `power-limit` of 0 are not sent: the last limit stays and a warning is logged.
+Stop and start the charge with `charging` instead.
 `profileMinIntervalMs` coalesces rapid limit changes into at most one `SetChargingProfile` per interval, which keeps a solar-tracking rule that adjusts the limit every few seconds from flooding the charger.
 `refreshInterval` actively polls a connector for `MeterValues` for chargers that do not push them on their own; a poll is skipped while the previous one is still outstanding, so a charger that stops answering cannot build a backlog.
 `hardwareMaxCurrentKey` binds the `hardware-max-current` channel to a vendor `ChangeConfiguration` key, since the hardware ceiling is not a standard OCPP setting; the channel appears only once that key is set.
 `stuckStateRecovery` is left off because auto-unlocking a connector is a physical side effect, and `Preparing` and `Finishing` are normal states a charger can dwell in.
+`disableSmartCharging` is for a charger that lists `SmartCharging` in its feature profiles and then answers every `SetChargingProfile` with `NotSupported`; some of those end the running transaction on any profile, so pausing one stops the charge.
+The binding detects such a charger on its own: once a plain `TxDefaultProfile` in amps on three phases is answered `NotSupported`, or refused with a `NotSupported` or `NotImplemented` CALL ERROR, the connector sends no further profile and `charge-limit`, `power-limit`, `number-phases` and `pause` go `UNDEF`.
+Every profile carries a phase count, three unless `number-phases` asks for another; a profile asking for another count that is refused this way is sent once more on three phases, and that answer decides.
+A `Rejected` answer, a refused `ClearChargingProfile`, a refused `TxProfile` or a refused profile in watts does not count.
+After the next `BootNotification`, an edit of the connector configuration or an openHAB restart the binding tries again with the next profile it sends, a command or the `startLimit`; a reconnect does not.
+Set `disableSmartCharging` to skip even that first attempt.
+It leaves a profile already stored on the charger in place, so send `clear-limit` before turning it on.
 `remoteStartRetries` is for a charger that intermittently ignores the first `RemoteStartTransaction`: the binding re-sends it up to that many times, a few seconds apart, and stops as soon as a transaction starts, so it never double-starts.
 Off (0) by default, so a charger that answers first time is unaffected.
 
@@ -158,6 +174,9 @@ Because `charging` follows the charger's reported status, it also reads `ON` on 
 Stopping needs the transaction id the charger assigned when the session began, which openHAB records from every `StartTransaction` it receives — a session started by the vehicle, a card or the charger's own app can be stopped from `charging` like one started here.
 The one session it cannot stop is one that began while openHAB was down or before the `connector` thing existed, since that `StartTransaction` was never received: `OFF` is then logged and does nothing.
 For such a session, suspend the power with `pause` (a 0 A profile needs no transaction) or end it with the `chargepoint`-level `reset` (which reboots the whole charger).
+A stop sent while the charger is offline goes out once it is back, if that same transaction is still running and `ON` was not sent in the meantime.
+One the charger was sent but did not accept is repeated when it reconnects, for up to 15 minutes.
+A stop that waits is lost when openHAB restarts, and one sent before the charger has reported the start is not kept.
 
 `charge-limit` caps the charging current: the value is sent as a `SetChargingProfile` and the channel reflects the applied limit once accepted.
 Setting it to 0 stops the charge, as a 0 A limit does in OCPP, and `clear-limit` removes the cap, so the charger goes back to its own maximum.
@@ -170,10 +189,12 @@ Alternatively set `power-limit` (watts) directly — it is sent as-is, with no c
 Commanding `charge-limit` again clears the power-limit and returns to amps, so the most recent command always wins.
 A `power-limit` of 0 stops the charge too, and `clear-limit` removes it along with `charge-limit`.
 `number-phases` requests charging on a given number of phases (1, 2 or 3) by setting `numberPhases` in the charging profile — for switching a car to single-phase when solar surplus is low, for instance; 0 clears the request so the charger keeps its own default (OCPP assumes 3).
+The phase count travels with a limit, so without a `charge-limit` or `power-limit` it is kept and goes out with the next one.
 It only takes effect on a charger that supports phase switching (its `ConnectorSwitch3to1PhaseSupported` is true), and when set it also drives the amps→watts conversion above.
 `pause` suspends charging with a 0 A profile without ending the transaction; switching it off resumes — at your `charge-limit` if one is set, otherwise by removing the cap so the charger returns to its own maximum — distinct from `charging`, which ends the session.
 A pause is a 0 A limit, so a resume must lift the cap rather than send another 0 A, which a charger reads as "stay suspended".
 A `charge-limit` set during a pause is kept and sent when the pause ends.
+With `profilePurpose` set to `ChargePointMaxProfile` a pause is not sent at all, since 0 does not stop a charge in that mode; use `charging`.
 `availability` takes the connector Operative or Inoperative, `unlock` releases the cable lock, and the `chargepoint`-level `reset` performs a soft reset of the whole charger.
 
 ## Full Example
@@ -296,6 +317,8 @@ Every charger dials `ws://<openhab-host>:<port>/<chargePointId>`; the only real 
 | Mennekes Amtron (Bender controller) | Backend URL `ws://<host>:8887/` plus ChargeBoxIdentity `<id>` in a separate field | The controller joins them into `ws://<host>:8887/<id>`. Do not copy the `/OCPPJProxy/v16/` path from the Bender docs — that is only for their proxy backend.         |
 | V2C Trydan                          | `ws://<host>:8887/<id>`                                                           | Sends a short-password HTTP Basic-auth header on every connection; accepted (the binding relaxes the library's password-length check when no `authPassword` is set). |
 | Easee                               | `ws://<host>:8887/<id>`                                                           | Answers `Accepted` to a 6 A limit but does not start charging on it; 7 A works. After a reboot one unit ignored every limit until its dynamic circuit limit was set again in the Easee app. |
+| EV Partner / e-vision pro 11 kW     | `ws://<host>:8887/<id>`                                                           | Advertises `SmartCharging` and then answers every `SetChargingProfile` with `NotSupported`, ending the transaction on one. The binding stops sending profiles after the first such answer; `disableSmartCharging` skips even that. |
+| EN+ (also sold as Evon, Malmbergs)  | `ws://<host>:8887/<id>`                                                           | Firmware V1.10.311 stores a `TxDefaultProfile` without applying it: set `profilePurpose` to `ChargePointMaxProfile` on one `connector`, and stop and start with `charging`. Firmware V1.9.728 obeys the default profiles. |
 
 ## Security
 

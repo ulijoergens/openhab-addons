@@ -70,7 +70,6 @@ import org.eclipse.jetty.util.thread.AutoLock;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
-import org.openhab.core.OpenHAB;
 import org.openhab.core.common.ThreadPoolManager;
 import org.openhab.core.events.AbstractEvent;
 import org.openhab.core.io.rest.Webhook;
@@ -87,6 +86,7 @@ import io.socket.engineio.client.Transport;
 import io.socket.engineio.client.transports.WebSocket;
 import io.socket.parser.Packet;
 import io.socket.parser.Parser;
+import io.socket.thread.EventThread;
 import okhttp3.OkHttpClient.Builder;
 import okhttp3.logging.HttpLoggingInterceptor;
 import okhttp3.logging.HttpLoggingInterceptor.Level;
@@ -132,6 +132,11 @@ public class CloudClient {
      * This variable holds openHAB's secret for authenticating and connecting to the openHAB Cloud
      */
     private final String secret;
+
+    /*
+     * This variable holds the openHAB version reported to the openHAB Cloud
+     */
+    private final String openhabVersion;
 
     /*
      * This variable holds local openHAB's base URL for connecting to the local openHAB instance
@@ -216,13 +221,15 @@ public class CloudClient {
      *
      * @param uuid openHAB's UUID to connect to the openHAB Cloud
      * @param secret openHAB's Secret to connect to the openHAB Cloud
+     * @param openhabVersion openHAB version reported to the openHAB Cloud
      * @param remoteAccessEnabled Allow the openHAB Cloud to be used as a remote proxy
      * @param exposedItems Items that are made available to apps connected to the openHAB Cloud
      */
-    public CloudClient(HttpClient httpClient, String uuid, String secret, String baseURL, String localBaseUrl,
-            boolean remoteAccessEnabled, Set<String> exposedItems) {
+    public CloudClient(HttpClient httpClient, String uuid, String secret, String openhabVersion, String baseURL,
+            String localBaseUrl, boolean remoteAccessEnabled, Set<String> exposedItems) {
         this.uuid = uuid;
         this.secret = secret;
+        this.openhabVersion = openhabVersion;
         this.baseURL = baseURL;
         this.localBaseUrl = localBaseUrl;
         this.remoteAccessEnabled = remoteAccessEnabled;
@@ -287,7 +294,7 @@ public class CloudClient {
                             Map<String, List<String>> headers = (Map<String, List<String>>) args[0];
                             headers.put("uuid", List.of(uuid));
                             headers.put("secret", List.of(secret));
-                            headers.put("openhabversion", List.of(OpenHAB.getVersion()));
+                            headers.put("openhabversion", List.of(openhabVersion));
                             headers.put("clientversion", List.of(CloudService.clientVersion));
                             headers.put("remoteaccess", List.of(((Boolean) remoteAccessEnabled).toString()));
                         }
@@ -362,6 +369,9 @@ public class CloudClient {
                     }
                 })//
                 .on(Socket.EVENT_ERROR, args -> {
+                    if (args.length > 0 && args[0] instanceof Exception e) {
+                        logger.debug("Socket.IO error", e);
+                    }
                     if (CloudClient.this.socket.connected()) {
                         if (args.length > 0) {
                             if (args[0] instanceof Exception e) {
@@ -599,7 +609,7 @@ public class CloudClient {
                     responseJson.put("headers", getJSONHeaders(response.getHeaders()));
                     responseJson.put("responseStatusCode", response.getStatus());
                     responseJson.put("responseStatusText", response.getReason());
-                    socket.emit("responseHeader", responseJson);
+                    emitInOrder("responseHeader", responseJson);
                     logger.trace("Sent headers to request {}", requestId);
                     logger.trace("{}", responseJson.toString());
                 } catch (JSONException e) {
@@ -614,7 +624,7 @@ public class CloudClient {
                     if (logger.isTraceEnabled()) {
                         logger.trace("{}", StandardCharsets.UTF_8.decode(content).toString());
                     }
-                    socket.emit("responseContentBinary", responseJson);
+                    emitInOrder("responseContentBinary", responseJson);
                     logger.trace("Sent content to request {}", requestId);
                 } catch (JSONException e) {
                     logger.debug("{}", e.getMessage());
@@ -625,7 +635,7 @@ public class CloudClient {
                 try {
                     responseJson.put("id", requestId);
                     responseJson.put("responseStatusText", "openHAB connection error: " + failure.getMessage());
-                    socket.emit("responseError", responseJson);
+                    emitInOrder("responseError", responseJson);
                 } catch (JSONException e) {
                     logger.debug("{}", e.getMessage());
                 }
@@ -648,7 +658,7 @@ public class CloudClient {
                 JSONObject responseJson = new JSONObject();
                 try {
                     responseJson.put("id", requestId);
-                    socket.emit("responseFinished", responseJson);
+                    emitInOrder("responseFinished", responseJson);
                     logger.debug("Finished responding to request {}", requestId);
                 } catch (JSONException e) {
                     logger.debug("{}", e.getMessage());
@@ -1032,6 +1042,16 @@ public class CloudClient {
                 socket.connect();
             }
         }, delay, TimeUnit.MILLISECONDS))).ifPresent(future -> future.cancel(true));
+    }
+
+    /**
+     * Socket.emit() runs at once on the socket.io event thread and is queued from any other thread. A response can
+     * complete on the event thread while its headers and content, reported by a Jetty thread, are still queued. The
+     * cloud then ends the response before they arrive and the client gets an empty 200.
+     */
+    private void emitInOrder(String event, JSONObject data) {
+        Socket target = socket;
+        EventThread.nextTick(() -> target.emit(event, data));
     }
 
     private JSONObject getJSONHeaders(HttpFields httpFields) {

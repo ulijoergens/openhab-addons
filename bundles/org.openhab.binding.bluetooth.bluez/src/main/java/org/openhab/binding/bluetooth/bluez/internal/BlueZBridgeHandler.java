@@ -148,6 +148,12 @@ public class BlueZBridgeHandler extends AbstractBluetoothBridgeHandler<BlueZBlue
     }
 
     private @Nullable BluetoothAdapter prepareAdapter(DeviceManagerWrapper deviceManager) {
+        if (!deviceManager.isBluezAvailable()) {
+            // a cached adapter is stale once bluetoothd is gone, so look it up again when it returns
+            adapter = null;
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "BlueZ is not running");
+            return null;
+        }
         // next lets check if we can find our adapter in the manager.
         BluetoothAdapter localAdapter = adapter;
         if (localAdapter == null) {
@@ -218,11 +224,13 @@ public class BlueZBridgeHandler extends AbstractBluetoothBridgeHandler<BlueZBlue
             List<BluetoothDevice> bluezDevices = deviceManager.getDevices(localAdapter);
             logger.debug("Found {} Bluetooth devices.", bluezDevices.size());
             for (BluetoothDevice bluezDevice : bluezDevices) {
-                if (bluezDevice.getAddress() == null) {
-                    // For some reasons, sometimes the address is null..
+                // getAddress() reads the property from BlueZ on every call and returns null if that fails, for example
+                // when BlueZ has removed the device in the meantime, so read it only once.
+                String address = bluezDevice.getAddress();
+                if (address == null) {
                     continue;
                 }
-                BlueZBluetoothDevice device = getDevice(new BluetoothAddress(bluezDevice.getAddress()));
+                BlueZBluetoothDevice device = getDevice(new BluetoothAddress(address));
                 device.updateBlueZDevice(bluezDevice);
                 deviceDiscovered(device);
             }

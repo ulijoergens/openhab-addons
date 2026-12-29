@@ -7,14 +7,14 @@
   <parent>
     <groupId>org.openhab.addons.bundles</groupId>
     <artifactId>org.openhab.addons.reactor.bundles</artifactId>
-    <version>5.3.0-SNAPSHOT</version>
+    <version>5.4.0-SNAPSHOT</version>
   </parent>
 
   <artifactId>org.openhab.automation.jrubyscripting</artifactId>
   <name>openHAB Add-ons :: Bundles :: Automation :: JRuby Scripting</name>
 
   <properties>
-    <jruby.version>10.1.3.0</jruby.version>
+    <jruby.version>10.1.3.1</jruby.version>
 
     <bnd.importpackage><![CDATA[org.crac;resolution:=optional,\
   com.dylibso.chicory.annotations;resolution:=optional,\

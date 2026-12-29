@@ -15,10 +15,17 @@ package org.openhab.binding.netatmo.internal.servlet;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.InvalidKeyException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -26,6 +33,7 @@ import org.openhab.binding.netatmo.internal.api.NetatmoException;
 import org.openhab.binding.netatmo.internal.api.WebhookApi;
 import org.openhab.binding.netatmo.internal.api.data.EventType;
 import org.openhab.binding.netatmo.internal.api.data.NetatmoConstants.ServiceError;
+import org.openhab.binding.netatmo.internal.api.dto.Dashboard;
 import org.openhab.binding.netatmo.internal.api.dto.Webhook;
 import org.openhab.binding.netatmo.internal.api.dto.WebhookEvent;
 import org.openhab.binding.netatmo.internal.deserialization.NADeserializer;
@@ -44,24 +52,28 @@ import jakarta.ws.rs.core.MediaType;
  * HTTP servlet for Netatmo Webhook.
  *
  * @author Gaël L'hopital - Initial contribution
+ * @author Jacob Laursen - Added support for signature verification
  */
 @NonNullByDefault
 public abstract class WebhookServlet extends NetatmoServlet {
     private static final long serialVersionUID = -354583910860541214L;
+    private static final String HEADER_NETATMO_SIGNATURE = "X-Netatmo-secret";
+    private static final String SIGNATURE_ALGORITHM = "HmacSHA256";
 
     private final Map<String, CommonInterface> dataListeners = new ConcurrentHashMap<>();
     private final Logger logger = LoggerFactory.getLogger(WebhookServlet.class);
     private final WebhookApi api;
     private final NADeserializer deserializer;
+    private final SecretKeySpec secretKeySpec;
     private @Nullable URI currentUri;
-
     private boolean hooked;
 
     protected WebhookServlet(ApiBridgeHandler handler, HttpService httpService, NADeserializer deserializer,
-            WebhookApi api) {
+            WebhookApi api, String clientSecret) {
         super(handler, httpService, "webhook");
         this.deserializer = deserializer;
         this.api = api;
+        secretKeySpec = new SecretKeySpec(clientSecret.getBytes(StandardCharsets.UTF_8), SIGNATURE_ALGORITHM);
     }
 
     @Override
@@ -84,8 +96,7 @@ public abstract class WebhookServlet extends NetatmoServlet {
             logger.info("Releasing webhook");
             try {
                 List<Webhook> currentHooks = api.getWebhooks();
-                URI uri = currentUri;
-                if (uri != null) {
+                if (currentUri instanceof URI uri) {
                     currentHooks.removeIf(url -> url.getUri().equals(uri));
                 }
                 if (currentHooks.isEmpty()) {
@@ -144,12 +155,53 @@ public abstract class WebhookServlet extends NetatmoServlet {
 
     @Override
     @NonNullByDefault({})
-    protected void service(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+    protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        byte[] payload = req.getInputStream().readAllBytes();
+        String signature = req.getHeader(HEADER_NETATMO_SIGNATURE);
+
+        if (!isValidSignature(payload, signature)) {
+            resp.sendError(HttpServletResponse.SC_FORBIDDEN, "Invalid signature");
+            return;
+        }
+
         replyQuick(resp);
-        processEvent(new String(req.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+        processEvent(new String(payload, StandardCharsets.UTF_8));
     }
 
-    private void processEvent(String data) {
+    private boolean isValidSignature(byte[] payload, @Nullable String signature) {
+        if (signature == null || signature.isBlank()) {
+            logger.warn("Webhook request missing signature header; event rejected");
+            return false;
+        }
+
+        byte[] signatureBytes;
+        try {
+            signatureBytes = HexFormat.of().parseHex(signature.trim());
+        } catch (IllegalArgumentException e) {
+            logger.warn("Webhook request contained malformed hex signature; event rejected");
+            return false;
+        }
+
+        byte[] calculatedBytes = calculateHmacSha256(payload);
+        if (!MessageDigest.isEqual(calculatedBytes, signatureBytes)) {
+            logger.warn("Webhook request signature mismatch; event rejected");
+            return false;
+        }
+
+        return true;
+    }
+
+    private byte[] calculateHmacSha256(byte[] data) {
+        try {
+            Mac mac = Mac.getInstance(SIGNATURE_ALGORITHM);
+            mac.init(secretKeySpec);
+            return mac.doFinal(data);
+        } catch (NoSuchAlgorithmException | InvalidKeyException e) {
+            throw new IllegalStateException("Failed to calculate HMAC-SHA256", e);
+        }
+    }
+
+    void processEvent(String data) {
         if (!data.isEmpty()) {
             logger.debug("Event received on webhook: {}", data);
             try {
@@ -181,33 +233,42 @@ public abstract class WebhookServlet extends NetatmoServlet {
     }
 
     private void notifyListeners(WebhookEvent event) {
-        event.getNAObjectList().forEach(id -> {
+        event.getNAObjects().forEach(id -> {
+            Dashboard dashboard = event.getDashboard(id);
             if (dataListeners.get(id) instanceof CommonInterface handler
-                    && event.getEventType().validFor(handler.getModuleType())) {
+                    && (dashboard != null || event.getEventType().validFor(handler.getModuleType()))) {
                 logger.trace("Dispatching webhook event to {}", id);
-                handler.setNewData(event.ignoringForThingUpdate());
+                if (dashboard != null) {
+                    handler.setNewData(dashboard);
+                } else {
+                    handler.setNewData(event.ignoringForThingUpdate());
+                }
             }
         });
     }
 
-    public void registerDataListener(CommonInterface handler) {
+    public synchronized void registerDataListener(CommonInterface handler) {
         String id = handler.getId();
         logger.debug("Registering webhook listener for '{}' ({})", handler.getThing().getLabel(), id);
         dataListeners.put(id, handler);
+        handler.setPushMode(hooked);
     }
 
-    public void unregisterDataListener(String id) {
-        dataListeners.remove(id);
-    }
-
-    private void setHooked(boolean hookSet) {
-        if (hooked != hookSet) {
-            hooked = hookSet;
-            handler.hookState(hooked);
+    public synchronized void unregisterDataListener(String id) {
+        if (dataListeners.remove(id) instanceof CommonInterface listener) {
+            listener.setPushMode(false);
         }
     }
 
-    public boolean hookInstalled() {
+    private synchronized void setHooked(boolean hookSet) {
+        if (hooked != hookSet) {
+            hooked = hookSet;
+            accountHandler.hookState(hooked);
+            dataListeners.values().forEach(listener -> listener.setPushMode(hooked));
+        }
+    }
+
+    public synchronized boolean hookInstalled() {
         return hooked;
     }
 }
