@@ -76,10 +76,11 @@ public class ItemStatesLLMToolTest {
     }
 
     @Test
-    public void groupMembersAreFilteredByState() throws Exception {
+    public void directGroupMembersAreFilteredByState() throws Exception {
         GroupItem study = new GroupItem("Study");
-        GroupItem desk = new GroupItem("Desk");
+        GroupItem desk = new GroupItem("Desk", new SwitchItem("Desk_Base"));
         desk.addMember(light("Desk_Lamp", "Desk lamp", OnOffType.ON));
+        desk.setState(OnOffType.ON);
         study.addMember(desk);
         study.addMember(light("Study_Spots", "Study Spots", OnOffType.ON));
         study.addMember(light("Study_Ceiling", "Ceiling", OnOffType.OFF));
@@ -87,8 +88,9 @@ public class ItemStatesLLMToolTest {
 
         String result = tool.call(Map.of("group", "Study", "state", "on"), Locale.ENGLISH);
 
+        // a nested group is answered by its combined state, not by its members
         assertEquals("""
-                Desk_Lamp (Desk lamp): ON
+                Desk: ON
                 Study_Spots (Study Spots): ON""", result);
     }
 

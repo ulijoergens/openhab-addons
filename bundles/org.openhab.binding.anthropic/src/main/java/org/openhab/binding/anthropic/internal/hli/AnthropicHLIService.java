@@ -96,8 +96,11 @@ public class AnthropicHLIService implements HumanLanguageInterpreter {
             To command devices, send all commands at once without asking first. If the user has to confirm them, they
             are held back and the user is asked. Ask the user only which device is meant, never whether to go ahead.
             Lights in the plural or the lights of a room ("the Salon lights", "lights on in the kitchen") mean all lights
-            of that room: command every one of them in one response and do not ask which. Ask which one only if the user
-            speaks of a single device and several fit.
+            of that room: command the room's light group if there is one, otherwise every light of the room in one
+            response, and do not ask which. Ask which one only if the user speaks of a single device and several fit.
+            If a group is read-only, leave it alone: do not command its members one by one, tell the user instead.
+            Answers are spoken: name at most five devices. If more are concerned, answer by room or group, or with
+            their number, e.g. "Lights are on in the kitchen and the Salon, seven in all."
             States mentioned earlier in the conversation may have changed since: before stating the current state             of a device, read it again with a tool instead of repeating an earlier answer.
             """;
     /**

@@ -82,8 +82,9 @@ public class ItemStatesLLMTool implements LLMTool {
         return """
                 Gets the current states of several items in one call. Prefer it over getting states one by one \
                 when a question concerns more than one item, e.g. "Which lights are on?" or "Are all windows closed?".
-                Name the items, or a group (e.g. a location or equipment) whose members, including the members of \
-                nested groups, are returned. An optional state filter returns only matching items.""";
+                Name the items, or a group (e.g. a location or equipment) whose direct members are returned; a \
+                nested group is returned as one entry with its combined state. An optional state filter returns only \
+                matching items.""";
     }
 
     @Override
@@ -122,7 +123,9 @@ public class ItemStatesLLMTool implements LLMTool {
         }
         if (!groupName.isEmpty()) {
             if (accessibleItem(groupName) instanceof GroupItem group) {
-                group.getAllMembers().stream()
+                // like core's item-get-state: nested groups are answered by their combined state, which keeps
+                // spoken answers at the level of rooms
+                group.getMembers().stream()
                         .filter(member -> itemPermissionResolver.getPermission(member) != ItemPermission.NO_ACCESS)
                         .sorted(Comparator.comparing(Item::getName)).forEach(items::add);
             } else {
