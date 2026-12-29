@@ -179,11 +179,10 @@ How long that history lasts depends on the client:
 
 The add-on provides these tools to all human language interpreters, in addition to the ones openHAB provides:
 
-| Tool                      | Description                                                                                                      |
-|---------------------------|------------------------------------------------------------------------------------------------------------------|
-| `item-get-states`         | Gets the states of several Items, or of all members of a group, in one call, optionally only those in one state. |
-| `item-schedule-command`   | Sends a command to an Item later, after a duration, at a date and time or at the next occurrence of a time.      |
-| `item-scheduled-commands` | Lists the scheduled commands, or cancels one or all of them.                                                     |
+| Tool                      | Description                                                                                                 |
+|---------------------------|-------------------------------------------------------------------------------------------------------------|
+| `item-schedule-command`   | Sends a command to an Item later, after a duration, at a date and time or at the next occurrence of a time. |
+| `item-scheduled-commands` | Lists the scheduled commands, or cancels one or all of them.                                                |
 
 Scheduled commands are kept in memory: they are lost when openHAB or the add-on restarts.
 At most 50 commands can be scheduled, at most 7 days ahead.

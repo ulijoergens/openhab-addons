@@ -86,6 +86,16 @@ public class ItemScheduleCommandLLMTool implements LLMTool {
                 || !(params.get("time") instanceof String time)) {
             throw new LLMToolException("Missing or invalid required parameters 'itemName', 'command' and 'time'");
         }
-        return scheduledCommands.schedule(ItemStatesLLMTool.itemName(itemName), command.trim(), time);
+        return scheduledCommands.schedule(itemName(itemName), command.trim(), time);
+    }
+
+    /**
+     * Strips a qualifier such as "Location." that models sometimes copy from the item list in the system prompt,
+     * like the core item tools do.
+     */
+    private static String itemName(String name) {
+        String trimmed = name.trim();
+        int lastDot = trimmed.lastIndexOf('.');
+        return lastDot != -1 ? trimmed.substring(lastDot + 1) : trimmed;
     }
 }
