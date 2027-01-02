@@ -175,19 +175,6 @@ How long that history lasts depends on the client:
 - A voice dialog without a conversation ID keeps its history in memory for as long as the dialog runs, so follow-ups such as "switch it off again" work within the dialog.
 - A single request without a conversation ID, such as a plain REST call or a Siri shortcut, starts without history. To ask follow-up questions, send a conversation ID with it.
 
-### Additional Tools
-
-The add-on provides these tools to all human language interpreters, in addition to the ones openHAB provides:
-
-| Tool                      | Description                                                                                                 |
-|---------------------------|-------------------------------------------------------------------------------------------------------------|
-| `item-schedule-command`   | Sends a command to an Item later, after a duration, at a date and time or at the next occurrence of a time. |
-| `item-scheduled-commands` | Lists the scheduled commands, or cancels one or all of them.                                                |
-
-Scheduled commands are kept in memory: they are lost when openHAB or the add-on restarts.
-At most 50 commands can be scheduled, at most 7 days ahead.
-The Item's voice permission is checked when a command is scheduled, and again when it is sent.
-
 If the Anthropic API rejects a request, for example because the account's credit balance is too low, the interpreter answers with a short sentence that is suitable for voice output.
 The API's error message is logged, and the Thing goes `OFFLINE` with that message. It returns to `ONLINE` with the next successful request.
 
