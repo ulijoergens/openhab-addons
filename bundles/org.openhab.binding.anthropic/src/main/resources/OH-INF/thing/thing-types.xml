@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<thing:thing-descriptions bindingId="anthropic"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:thing="https://openhab.org/schemas/thing-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/thing-description/v1.0.0 https://openhab.org/schemas/thing-description-1.0.0.xsd">
+
+	<thing-type id="account" extensible="chat">
+		<label>Anthropic Account</label>
+		<description>Integrates the Anthropic Claude API with openHAB.</description>
+
+		<channels>
+			<channel id="chat" typeId="chat"/>
+		</channels>
+
+		<config-description>
+			<parameter-group name="authentication">
+				<context>network-security</context>
+				<label>Authentication</label>
+			</parameter-group>
+			<parameter-group name="hli">
+				<label>Model Configuration</label>
+				<description>Configures the used model and its behavior. Applies to the Human Language Interpreter and as a default
+					for all channels and Thing actions.</description>
+			</parameter-group>
+			<parameter-group name="connection">
+				<context>network</context>
+				<label>Connection</label>
+			</parameter-group>
+
+			<!-- Authentication Settings -->
+			<parameter name="apiKey" type="text" required="true" groupName="authentication">
+				<context>password</context>
+				<label>API Key</label>
+				<description>
+					<![CDATA[
+					The Anthropic API key (create one in the <a href="https://platform.claude.com/settings/keys">Claude Console</a>).
+					]]>
+				</description>
+			</parameter>
+			<!-- HLI Settings -->
+			<parameter name="model" type="text" groupName="hli">
+				<label>Model</label>
+				<description>
+					<![CDATA[
+					The Claude model to use (<a href="https://platform.claude.com/docs/en/about-claude/models/overview">Models</a>, <a href="https://claude.com/pricing#api">Pricing</a>).
+					]]>
+				</description>
+				<default>claude-opus-5-5</default>
+			</parameter>
+			<parameter name="effort" type="text" groupName="hli">
+				<label>Effort</label>
+				<description>How much effort the model spends on thinking and on its answer. Lower effort answers faster and costs
+					less. Leave empty to use the model's default.</description>
+				<default>low</default>
+				<options>
+					<option value="low">Low</option>
+					<option value="medium">Medium</option>
+					<option value="high">High</option>
+					<option value="xhigh">Extra High</option>
+					<option value="max">Max</option>
+				</options>
+				<limitToOptions>false</limitToOptions>
+			</parameter>
+			<parameter name="maxTokens" type="integer" groupName="hli" min="1">
+				<label>Max Tokens</label>
+				<description>The maximum number of tokens to generate in a response, including thinking.</description>
+				<default>16000</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="maxModelTurns" type="integer" groupName="hli" min="1">
+				<label>Maximum Model Turns</label>
+				<description>The maximum number of interaction turns with the model allowed in a single request to prevent infinite
+					loops and excess resource usage.</description>
+				<default>10</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="interpretationTimeout" type="integer" groupName="hli" min="1" unit="s">
+				<label>Interpretation Timeout</label>
+				<description>The maximum time in seconds for answering one request to the human language interpreter, including all
+					model turns and tool calls.</description>
+				<default>60</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="thinking" type="boolean" groupName="hli">
+				<label>Thinking</label>
+				<description>Requests adaptive thinking with a summary of the model's reasoning. Disable it for older models that do
+					not support adaptive thinking, such as Claude Haiku 4.5.</description>
+				<default>true</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="refusalFallback" type="boolean" groupName="hli">
+				<label>Refusal Fallback</label>
+				<description>When the model declines a request for safety reasons, lets the API retry it on a fallback model. Only
+					used with models that support it.</description>
+				<default>true</default>
+				<advanced>true</advanced>
+			</parameter>
+			<!-- Connection Settings -->
+			<parameter name="requestTimeout" type="integer" min="1" unit="s" groupName="connection">
+				<label>Request Timeout</label>
+				<description>The timeout in seconds for API requests.</description>
+				<default>60</default>
+				<advanced>true</advanced>
+			</parameter>
+		</config-description>
+	</thing-type>
+
+	<channel-type id="chat">
+		<item-type>String</item-type>
+		<label>Chat</label>
+		<description>Send a prompt to a model and receive a response.</description>
+		<autoUpdatePolicy>veto</autoUpdatePolicy>
+		<config-description>
+			<parameter name="model" type="text">
+				<label>Model</label>
+				<description>The Claude model to use, overriding the Thing configuration.</description>
+			</parameter>
+			<parameter name="effort" type="text">
+				<label>Effort</label>
+				<description>The effort level, overriding the Thing configuration.</description>
+				<advanced>true</advanced>
+				<options>
+					<option value="low">Low</option>
+					<option value="medium">Medium</option>
+					<option value="high">High</option>
+					<option value="xhigh">Extra High</option>
+					<option value="max">Max</option>
+				</options>
+				<limitToOptions>false</limitToOptions>
+			</parameter>
+			<parameter name="maxTokens" type="integer" min="1">
+				<label>Max Tokens</label>
+				<description>The maximum number of tokens to generate, overriding the Thing configuration.</description>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="systemMessage" type="text">
+				<label>System Message</label>
+				<description>The system instruction provided to the model.</description>
+				<default>You are a helpful assistant.</default>
+			</parameter>
+		</config-description>
+	</channel-type>
+
+</thing:thing-descriptions>
