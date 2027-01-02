@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -147,7 +148,7 @@ public class AnthropicHLIServiceTest {
             }
             return response("end_turn", "[{\"type\":\"text\",\"text\":\"Only Lamp1 is on.\"}]");
         });
-        Conversation conversation = new Conversation("test");
+        Conversation conversation = new Conversation("test", null, Clock.systemUTC());
         conversation.addMessage(ConversationRole.USER, "Which lamps are on?");
 
         String answer = service.interpret(Locale.ENGLISH,
@@ -180,7 +181,7 @@ public class AnthropicHLIServiceTest {
     public void refusalWithoutTextReturnsLocalizedAnswer() throws Exception {
         when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any()))
                 .thenReturn(response("refusal", "[]"));
-        Conversation conversation = new Conversation("test");
+        Conversation conversation = new Conversation("test", null, Clock.systemUTC());
         conversation.addMessage(ConversationRole.USER, "Something harmful");
 
         String answer = service.interpret(Locale.ENGLISH,
@@ -194,7 +195,7 @@ public class AnthropicHLIServiceTest {
         when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any()))
                 .thenAnswer(invocation -> response("tool_use", "[{\"type\":\"tool_use\",\"id\":\"toolu_"
                         + System.nanoTime() + "\",\"name\":\"Item_State\",\"input\":{\"item\":\"Lamp1\"}}]"));
-        Conversation conversation = new Conversation("test");
+        Conversation conversation = new Conversation("test", null, Clock.systemUTC());
         conversation.addMessage(ConversationRole.USER, "Loop");
 
         assertThrows(InterpretationException.class, () -> service.interpret(Locale.ENGLISH,
@@ -207,7 +208,7 @@ public class AnthropicHLIServiceTest {
         AnthropicApiException error = new AnthropicApiException("Messages request failed with HTTP 400", 400,
                 "messages.0.content.0: unexpected `tool_use_id` found in `tool_result` blocks");
         when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any())).thenThrow(error);
-        Conversation conversation = new Conversation("test");
+        Conversation conversation = new Conversation("test", null, Clock.systemUTC());
         conversation.addMessage(ConversationRole.USER, "Hello");
 
         InterpretationException e = assertThrows(InterpretationException.class, () -> service.interpret(Locale.ENGLISH,
@@ -236,7 +237,7 @@ public class AnthropicHLIServiceTest {
             }
             return response("end_turn", "[{\"type\":\"text\",\"text\":\"I'm not allowed to switch that.\"}]");
         });
-        Conversation conversation = new Conversation("test");
+        Conversation conversation = new Conversation("test", null, Clock.systemUTC());
         conversation.addMessage(ConversationRole.USER, "Switch on the left kitchen spot");
 
         String answer = service.interpret(Locale.ENGLISH,
@@ -252,7 +253,7 @@ public class AnthropicHLIServiceTest {
     public void successfulRequestIsReportedOnTheThing() throws Exception {
         when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any()))
                 .thenReturn(response("end_turn", "[{\"type\":\"text\",\"text\":\"Hi\"}]"));
-        Conversation conversation = new Conversation("test");
+        Conversation conversation = new Conversation("test", null, Clock.systemUTC());
         conversation.addMessage(ConversationRole.USER, "Hello");
 
         service.interpret(Locale.ENGLISH,
@@ -264,7 +265,7 @@ public class AnthropicHLIServiceTest {
     @Test
     public void uninitializedAccountIsReportedAsMissingConfiguration() throws Exception {
         when(handler.getApiClient()).thenReturn(null);
-        Conversation conversation = new Conversation("test");
+        Conversation conversation = new Conversation("test", null, Clock.systemUTC());
         conversation.addMessage(ConversationRole.USER, "Hello");
 
         InterpretationException e = assertThrows(InterpretationException.class, () -> service.interpret(Locale.ENGLISH,
@@ -296,7 +297,7 @@ public class AnthropicHLIServiceTest {
         when(handler.getAnthropicConfiguration()).thenReturn(config);
         when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any()))
                 .thenReturn(response("end_turn", "[{\"type\":\"text\",\"text\":\"Done.\"}]"));
-        Conversation conversation = new Conversation("test");
+        Conversation conversation = new Conversation("test", null, Clock.systemUTC());
         conversation.addMessage(ConversationRole.USER, "Hello");
 
         service.interpret(Locale.ENGLISH,
@@ -313,7 +314,7 @@ public class AnthropicHLIServiceTest {
     public void locationIsSentBehindTheCacheBreakpoint() throws Exception {
         when(apiClient.sendMessages(anyList(), anyList(), anyString(), any(), any()))
                 .thenReturn(response("end_turn", "[{\"type\":\"text\",\"text\":\"Done.\"}]"));
-        Conversation conversation = new Conversation("test");
+        Conversation conversation = new Conversation("test", null, Clock.systemUTC());
         conversation.addMessage(ConversationRole.USER, "Turn on the light");
 
         service.interpret(Locale.ENGLISH,
