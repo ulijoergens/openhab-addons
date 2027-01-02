@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -81,7 +81,7 @@ public class SpotPriceSubscriptionCache extends ElectricityPriceSubscriptionCach
     public boolean arePricesFullyCached() {
         LocalDate date = LocalDate.now(clock);
 
-        if (LocalTime.now(clock).isAfter(DAILY_REFRESH_TIME_CET)) {
+        if (LocalTime.now(clock).isAfter(DAILY_DAY_AHEAD_REFRESH_TIME_CET)) {
             date = date.plusDays(1);
         }
 

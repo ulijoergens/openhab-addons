@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -137,6 +137,18 @@ public final class MieleCloudBindingConstants {
      * Name of the configuration parameter for the device identifier uniquely identifying a Miele device.
      */
     public static final String CONFIG_PARAM_DEVICE_IDENTIFIER = "deviceIdentifier";
+
+    /**
+     * Name of the configuration parameter of a device that makes the binding fetch its actions from the REST endpoint
+     * after its state changes instead of using the payload of the actions announcements. This is the default.
+     */
+    public static final String CONFIG_PARAM_FETCH_ACTIONS = "fetchActions";
+
+    /**
+     * Name of the binding configuration parameter for the number of REST requests per minute the binding may send to
+     * the Miele cloud.
+     */
+    public static final String CONFIG_PARAM_REQUESTS_PER_MINUTE = "requestsPerMinute";
 
     /**
      * Name of the configuration parameter for the locale. The locale is stored as a 2-letter language code.

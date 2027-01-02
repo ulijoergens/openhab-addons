@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -14,7 +14,6 @@ package org.openhab.binding.amazonechocontrol.internal;
 
 import static org.eclipse.jetty.util.StringUtil.isNotBlank;
 import static org.openhab.binding.amazonechocontrol.internal.AmazonEchoControlBindingConstants.*;
-import static org.openhab.binding.amazonechocontrol.internal.AmazonEchoControlServlet.SERVLET_PATH;
 import static org.openhab.binding.amazonechocontrol.internal.util.Util.findIn;
 import static org.unbescape.html.HtmlEscape.escapeHtml4;
 

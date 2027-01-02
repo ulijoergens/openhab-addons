@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -64,6 +64,24 @@ abstract class UniFiCache<T extends @Nullable HasId> {
 
     public void clear() {
         map.clear();
+    }
+
+    /**
+     * Keeps the ids the previous cache knows for keys with the given prefix, except for keys that now belong to another
+     * object and for objects that now have another value for the prefix.
+     */
+    final void keepIdsOf(final UniFiCache<T> previous, final Prefix prefix) {
+        final String keyPrefix = key(prefix, "");
+        previous.mapToId.forEach((key, id) -> {
+            if (key.startsWith(keyPrefix)) {
+                final @Nullable T value = map.get(id);
+                final String suffix = value == null ? null : getSuffix(value, prefix);
+
+                if (suffix == null || suffix.isBlank()) {
+                    mapToId.putIfAbsent(key, id);
+                }
+            }
+        });
     }
 
     public final @Nullable T get(final @Nullable String cid) {

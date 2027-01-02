@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -86,7 +86,6 @@ public class AmazonEchoControlHandlerFactory extends BaseThingHandlerFactory {
     }
 
     @Deactivate
-    @SuppressWarnings("unused")
     public void deactivate() throws Exception {
         http2Client.stop();
         httpClient.stop();
@@ -109,7 +108,7 @@ public class AmazonEchoControlHandlerFactory extends BaseThingHandlerFactory {
             accountHandlers.add(bridgeHandler);
             return bridgeHandler;
         } else if (thingTypeUID.equals(THING_TYPE_FLASH_BRIEFING_PROFILE)) {
-            Storage<? super Object> storage = storageService.getStorage(thing.getUID().toString());
+            Storage<Object> storage = storageService.getStorage(thing.getUID().toString());
             return new FlashBriefingProfileHandler(thing, storage, gson);
         } else if (SUPPORTED_ECHO_THING_TYPES_UIDS.contains(thingTypeUID)) {
             return new EchoHandler(thing, gson, amazonEchoControlStateDescriptionProvider);

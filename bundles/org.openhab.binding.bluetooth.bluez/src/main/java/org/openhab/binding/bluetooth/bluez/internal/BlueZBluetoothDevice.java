@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -502,6 +502,11 @@ public class BlueZBluetoothDevice extends BaseBluetoothDevice implements BlueZEv
 
     @Override
     public void onConnectedStatusUpdate(ConnectedEvent event) {
+        if (event.isConnected() && deviceState.connectionStartRunning().get()) {
+            // Reads fail until BlueZ's Connect() has returned
+            logger.debug("Link to {} is up, waiting for the running connect to complete", address);
+            return;
+        }
         setConnectionState(event.isConnected() ? ConnectionState.CONNECTED : ConnectionState.DISCONNECTED);
     }
 

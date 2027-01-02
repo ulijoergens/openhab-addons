@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -82,6 +82,8 @@ class DreameVacuumCapabilitiesTest {
         assertFalse(DreameVacuumCapabilities.usesReversedCleaningMode(olderMova, false));
         assertTrue(DreameVacuumCapabilities.usesNewStateSchema(movaV50));
         assertTrue(DreameVacuumCapabilities.usesReversedCleaningMode(movaV50, false));
+        assertFalse(DreameVacuumCapabilities.supportsMoppingAfterSweeping(olderMova));
+        assertTrue(DreameVacuumCapabilities.supportsMoppingAfterSweeping(movaV50));
     }
 
     private static DreameDevice device(String model, String version) {

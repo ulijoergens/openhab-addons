@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -83,7 +83,7 @@ public class HandlerColorTemperatureController extends AbstractInterfaceHandler 
             }
             smartHomeDeviceHandler.updateState(COLOR_TEMPERATURE_IN_KELVIN.channelId,
                     colorTemperatureInKelvinValue == null ? UnDefType.UNDEF
-                            : new DecimalType(colorTemperatureInKelvinValue));
+                            : new QuantityType<>(colorTemperatureInKelvinValue, Units.KELVIN));
         }
         if (INTERFACE_COLOR_PROPERTIES.equals(interfaceName)) {
             String colorTemperatureNameValue = null;

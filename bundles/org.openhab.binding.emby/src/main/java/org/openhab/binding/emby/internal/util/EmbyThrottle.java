@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -14,6 +14,7 @@ package org.openhab.binding.emby.internal.util;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 
@@ -42,12 +43,14 @@ public class EmbyThrottle {
      */
     public boolean shouldProceed(String key) {
         long now = System.currentTimeMillis();
-        return lastExecutionTimes.compute(key, (k, lastTime) -> {
+        AtomicBoolean allowed = new AtomicBoolean(false);
+        lastExecutionTimes.compute(key, (k, lastTime) -> {
             if (lastTime == null || now - lastTime >= intervalMillis) {
-                return now; // Allow update and set new timestamp
-            } else {
-                return lastTime; // Block update
+                allowed.set(true);
+                return now;
             }
-        }) == now;
+            return lastTime;
+        });
+        return allowed.get();
     }
 }

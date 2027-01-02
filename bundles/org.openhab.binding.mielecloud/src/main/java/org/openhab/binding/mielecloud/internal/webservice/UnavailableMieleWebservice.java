@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -11,6 +11,8 @@
  * SPDX-License-Identifier: EPL-2.0
  */
 package org.openhab.binding.mielecloud.internal.webservice;
+
+import java.util.function.Predicate;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.binding.mielecloud.internal.webservice.api.json.ProcessAction;
@@ -55,6 +57,11 @@ public final class UnavailableMieleWebservice implements MieleWebservice {
     @Override
     public void fetchActions(String deviceId) {
         logger.warn("Cannot fetch actions for device '{}': The Miele cloud service is not available.", deviceId);
+    }
+
+    @Override
+    public void setFetchActionsPolicy(Predicate<String> policy) {
+        logger.warn("Cannot set the policy for fetching actions: The Miele cloud service is not available.");
     }
 
     @Override

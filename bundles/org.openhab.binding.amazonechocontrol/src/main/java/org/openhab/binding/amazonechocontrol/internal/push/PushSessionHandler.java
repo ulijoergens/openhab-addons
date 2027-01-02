@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -51,8 +51,8 @@ public class PushSessionHandler implements Session.Listener {
     @Override
     public void onFailure(@NonNullByDefault({}) Session session, @NonNullByDefault({}) Throwable failure,
             @NonNullByDefault({}) Callback callback) {
-        logger.warn("Session {} failed: {}", session.hashCode(), failure.toString());
-        listener.onSessionFailed(session.hashCode());
+        logger.debug("Session {} failed: {}", session.hashCode(), failure.toString());
+        listener.onSessionFailed(session.hashCode(), failure.toString());
         callback.succeeded();
     }
 
@@ -72,7 +72,7 @@ public class PushSessionHandler implements Session.Listener {
 
         void onSessionClosed(int sessionHashCode);
 
-        void onSessionFailed(int sessionHashCode);
+        void onSessionFailed(int sessionHashCode, String reason);
 
         void onSessionPingReceived();
     }

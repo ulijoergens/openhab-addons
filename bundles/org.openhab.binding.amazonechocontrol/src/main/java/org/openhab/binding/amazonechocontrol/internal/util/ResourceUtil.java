@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -14,7 +14,6 @@ package org.openhab.binding.amazonechocontrol.internal.util;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -73,7 +72,7 @@ public class ResourceUtil {
             } catch (IOException e) {
                 LOGGER.warn("Could not read resource file '{}', binding will probably fail: {}", fileName,
                         e.getMessage());
-                return new HashMap<String, String>();
+                return Map.<String, String> of();
             }
         }).orElse(Map.of()));
     }

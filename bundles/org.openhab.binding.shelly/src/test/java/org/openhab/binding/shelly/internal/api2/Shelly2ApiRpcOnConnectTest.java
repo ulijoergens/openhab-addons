@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -97,6 +97,22 @@ public class Shelly2ApiRpcOnConnectTest {
 
         verify(rpcSocket, never()).sendMessage(anyString());
         verify(thing, never()).requestUpdates(anyInt(), anyBoolean());
+    }
+
+    @Test
+    void connectKeepsTheOwningThingWhenAnotherThingSharesItsIpAddress() throws Exception {
+        ShellyThingInterface extender = mock(ShellyThingInterface.class);
+        ShellyThingInterface client = mock(ShellyThingInterface.class);
+        ShellyThingTable thingTable = mock(ShellyThingTable.class);
+        when(thingTable.getThing(any(InetSocketAddress.class))).thenReturn(client);
+
+        Shelly2ApiRpc api = buildApi(extender, thingTable, true, true);
+        setField(api, "rpcSocket", mock(Shelly2RpcSocket.class));
+
+        api.onConnect(new InetSocketAddress("127.0.0.1", 80), true);
+
+        verify(extender).requestUpdates(1, false);
+        verify(client, never()).requestUpdates(anyInt(), anyBoolean());
     }
 
     private Shelly2ApiRpc buildApi(ShellyThingInterface thing, ShellyThingTable thingTable, boolean initialized,

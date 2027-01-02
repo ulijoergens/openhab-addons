@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -15,10 +15,10 @@ package org.openhab.binding.amazonechocontrol.internal.dto;
 import java.util.List;
 
 import org.eclipse.jdt.annotation.NonNull;
-import org.openhab.binding.amazonechocontrol.internal.dto.response.BluetoothStateTO;
 
 /**
- * The {@link BluetoothPairedDeviceTO} encapsulate a part of {@link BluetoothStateTO}
+ * The {@link BluetoothPairedDeviceTO} encapsulate a part of
+ * {@link org.openhab.binding.amazonechocontrol.internal.dto.response.BluetoothStateTO}
  *
  * @author Jan N. Klug - Initial contribution
  */

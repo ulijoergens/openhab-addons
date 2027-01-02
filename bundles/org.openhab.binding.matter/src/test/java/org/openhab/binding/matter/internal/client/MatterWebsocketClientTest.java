@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -486,6 +486,20 @@ class MatterWebsocketClientTest {
         disconnectThread.join(10000);
 
         assertThreadsReleased(threadsBefore);
+    }
+
+    @Test
+    void errorResponseCarriesClusterCode() {
+        connectMockSession();
+        CompletableFuture<JsonElement> future = client.sendMessage("clusters", "command", new Object[0]);
+        String id = client.pendingRequests.keySet().iterator().next();
+
+        client.onWebSocketText("""
+                {"type": "response", "message": {"type": "resultError", "id": "%s", "error": "Failure",
+                "errorId": "failure", "clusterCode": 2}}""".formatted(id));
+
+        ExecutionException e = assertThrows(ExecutionException.class, () -> future.get(10, TimeUnit.SECONDS));
+        assertEquals(2, assertInstanceOf(MatterRequestException.class, e.getCause()).getClusterCode());
     }
 
     /**

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -76,6 +76,13 @@ public class DeviceStateDispatcher {
         cache.replaceAllDevices(devices);
         dispatchDevicesRemoved(devices);
         cache.getDeviceIds().forEach(this::dispatchDeviceState);
+    }
+
+    /**
+     * Gets whether a state of the device identified by the given device identifier is cached.
+     */
+    public boolean isKnown(String deviceIdentifier) {
+        return cache.getDevice(deviceIdentifier).isPresent();
     }
 
     /**

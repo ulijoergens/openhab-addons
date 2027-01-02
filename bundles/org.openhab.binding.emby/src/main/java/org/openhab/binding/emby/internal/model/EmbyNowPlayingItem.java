@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -11,8 +11,6 @@
  * SPDX-License-Identifier: EPL-2.0
  */
 package org.openhab.binding.emby.internal.model;
-
-import static java.util.Objects.requireNonNull;
 
 import java.math.BigDecimal;
 
@@ -44,6 +42,8 @@ public class EmbyNowPlayingItem {
     private String overview = "";
     @SerializedName("SeasonId")
     private String seasonId = "";
+    @SerializedName("SeriesName")
+    private String seriesName = "";
     @SerializedName("Type")
     private String nowPlayingType = "";
     @SerializedName("CurrentProgram")
@@ -56,6 +56,10 @@ public class EmbyNowPlayingItem {
 
     String getSeasonId() {
         return this.seasonId;
+    }
+
+    String getSeriesName() {
+        return seriesName;
     }
 
     String getNowPlayingType() {
@@ -78,24 +82,28 @@ public class EmbyNowPlayingItem {
     }
 
     /**
-     * @return the total runtime ticks of the currently playing item, returns a BigDecimal 0 if this value is not set or
-     *         Unknown
+     * @return the total runtime ticks of the currently playing item, or {@code null}
+     *         when the duration is unknown (live TV without {@code CurrentProgram})
      */
+    @Nullable
     BigDecimal getRunTimeTicks() {
         logger.debug("the media type is {}", nowPlayingType);
-        BigDecimal returnValue = new BigDecimal(0);
         switch (nowPlayingType) {
             case "TvChannel":
-                returnValue = requireNonNull(currentProgram, "currentProgram must not be null").getRunTimeTicks();
-                break;
+                EmbyNowPlayingCurrentProgram program = currentProgram;
+                if (program == null) {
+                    return null;
+                }
+                BigDecimal programTicks = program.getRunTimeTicks();
+                return BigDecimal.ZERO.equals(programTicks) ? null : programTicks;
             case "Recording":
-                break;
+                return BigDecimal.ZERO.equals(runTimeTicks) ? null : runTimeTicks;
             case "Episode":
             case "Movie":
-                returnValue = runTimeTicks;
-                break;
+                return runTimeTicks;
+            default:
+                return BigDecimal.ZERO.equals(runTimeTicks) ? null : runTimeTicks;
         }
-        return returnValue;
     }
 
     String getOverview() {

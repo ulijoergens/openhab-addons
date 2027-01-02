@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -254,7 +254,8 @@ public class ChatGPTHandler extends BaseThingHandler {
             return true;
         }
         String lower = baseUrl.toLowerCase(Locale.ROOT);
-        return lower.contains("api.openai.com") || lower.contains("openrouter.ai") || lower.contains("api.mistral.ai");
+        return lower.contains("api.openai.com") || lower.contains("openrouter.ai") || lower.contains("api.mistral.ai")
+                || lower.contains("api.trustedrouter.com");
     }
 
     List<String> getModels() {

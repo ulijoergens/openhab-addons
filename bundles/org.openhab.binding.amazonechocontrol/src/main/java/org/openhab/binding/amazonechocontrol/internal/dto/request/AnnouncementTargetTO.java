@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -24,7 +24,7 @@ import org.openhab.binding.amazonechocontrol.internal.dto.DeviceIdTO;
  */
 public class AnnouncementTargetTO {
     public String customerId;
-    public List<DeviceIdTO> devices = List.of();
+    public List<@NonNull DeviceIdTO> devices = List.of();
 
     @Override
     public @NonNull String toString() {

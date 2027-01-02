@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -26,7 +26,7 @@ import org.eclipse.jdt.annotation.Nullable;
  *
  * @author Jan N. Klug - Initial contribution
  */
-@NonNullByDefault({})
+@NonNullByDefault
 public record ServletUri(String account, String request) {
     private static final Pattern URI_PART_PATTERN = Pattern.compile(SERVLET_PATH + "(?:/(\\w+)(/.+)?)?/?");
 

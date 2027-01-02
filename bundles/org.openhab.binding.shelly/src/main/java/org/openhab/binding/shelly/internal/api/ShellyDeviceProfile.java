@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -323,6 +323,18 @@ public class ShellyDeviceProfile {
             return isRoller ? numRollers : numRelays;
         }
         return 0;
+    }
+
+    /**
+     * Some Gen2+ multi-relay devices don't report an Input component for every relay (e.g. a disabled input), so
+     * floor the count to the relay count to keep the input-derived channels for every relay. Devices without any
+     * input (e.g. plugs) keep 0.
+     */
+    public static int resolveNumInputs(int numInputsFromDevice, boolean hasRelays, boolean isRoller, boolean isDimmer,
+            int numRelays) {
+        return hasRelays && !isRoller && !isDimmer && numInputsFromDevice > 0 && numInputsFromDevice < numRelays
+                ? numRelays
+                : numInputsFromDevice;
     }
 
     public void updateFromStatus(ShellySettingsStatus status) {

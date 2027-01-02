@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -88,7 +88,10 @@ public class SwitchHandler extends LutronHandler {
     private void handleLocalZoneChangeFeedback(LocalZoneChangeFeedback feedback) {
         if (systemsMatch(feedback.getSystem(), config.system) && feedback.getZoneNumber() == config.getZoneNumber()) {
             if (LocalZoneChangeFeedback.State.CHG.equals(feedback.getState())) {
-                logger.debug("Not Implemented Yet - CHG state received from Local Zone Change Feedback.");
+                // A switch has no intermediate level, so CHG can only come from a misread zone number
+                logger.debug("Ignoring CHG state in Local Zone Change Feedback for switch zone {}",
+                        feedback.getZoneNumber());
+                return;
             }
 
             updateState(LutronBindingConstants.CHANNEL_SWITCH, OnOffType.valueOf(feedback.getState().toString()));

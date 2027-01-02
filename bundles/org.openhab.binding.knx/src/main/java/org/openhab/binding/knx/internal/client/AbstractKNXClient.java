@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -372,7 +372,7 @@ public abstract class AbstractKNXClient implements NetworkLinkListener, KNXClien
             };
             final String key = String.format("%2d/%1d/%3d  %s(%02d)", destination.getMainGroup(),
                     destination.getMiddleGroup(), destination.getSubGroup8(), type, event.getASDU().length);
-            commandExtensionData.unknownGA().compute(key, (k, v) -> v == null ? 1 : v + 1);
+            commandExtensionData.countUnknownGA(key);
         }
     }
 
@@ -476,7 +476,7 @@ public abstract class AbstractKNXClient implements NetworkLinkListener, KNXClien
                                     final String key = String.format(
                                             "%2d/%1d/%3d  secure: missing group key, cannot decrypt", ga.getMainGroup(),
                                             ga.getMiddleGroup(), ga.getSubGroup8());
-                                    commandExtensionData.unknownGA().compute(key, (k, v) -> v == null ? 1 : v + 1);
+                                    commandExtensionData.countUnknownGA(key);
                                 }
                             }
                         }

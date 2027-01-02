@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -46,6 +46,7 @@ import org.openhab.binding.systeminfo.internal.handler.SystemInfoHandler;
 import org.openhab.binding.systeminfo.internal.model.DeviceNotFoundException;
 import org.openhab.binding.systeminfo.internal.model.OSHISystemInfo;
 import org.openhab.binding.systeminfo.internal.model.SystemInfoInterface;
+import org.openhab.core.common.registry.AbstractRegistry;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.config.discovery.DiscoveryResult;
 import org.openhab.core.config.discovery.DiscoveryService;
@@ -191,7 +192,7 @@ public class SystemInfoOSGiTest extends JavaOSGiTest {
 
         ItemChannelLinkRegistry itemChannelLinkRegistry = getService(ItemChannelLinkRegistry.class);
         assertThat(itemChannelLinkRegistry, is(notNullValue()));
-        itemChannelLinkRegistry.waitForCompletedAsyncActivationTasks();
+        ((AbstractRegistry<?, ?, ?>) itemChannelLinkRegistry).waitForCompletedAsyncActivationTasks();
 
         waitForAssert(() -> {
             unitProvider = getService(UnitProvider.class);

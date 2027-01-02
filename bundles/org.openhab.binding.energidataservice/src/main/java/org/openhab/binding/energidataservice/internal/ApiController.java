@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -29,7 +29,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jetty.client.ContentResponse;
@@ -285,7 +284,7 @@ public class ApiController {
 
         Request request = httpClient.newRequest(ENDPOINT + DATASET_PATH + Dataset.DatahubPricelist)
                 .timeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS) //
-                .param("filter", mapToFilter(filterMap)) //
+                .param("filter", gson.toJson(filterMap)) //
                 .param("columns", columns) //
                 .agent(userAgentSupplier.get()) //
                 .method(HttpMethod.GET);
@@ -321,12 +320,6 @@ public class ApiController {
         } catch (TimeoutException | ExecutionException e) {
             throw new DataServiceException(e);
         }
-    }
-
-    private String mapToFilter(Map<String, Collection<String>> map) {
-        return "{" + map.entrySet().stream().map(
-                e -> "\"" + e.getKey() + "\":[\"" + e.getValue().stream().collect(Collectors.joining("\",\"")) + "\"]")
-                .collect(Collectors.joining(",")) + "}";
     }
 
     /**

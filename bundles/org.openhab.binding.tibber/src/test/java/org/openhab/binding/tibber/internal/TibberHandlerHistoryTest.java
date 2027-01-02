@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -196,9 +196,8 @@ public class TibberHandlerHistoryTest {
     void whenDailyCoversCurrentMonthThenMonthlyStateShowsCurrentMonthToDate() {
         HandlerContext context = startHandler(true);
         ZonedDateTime monthStart = LocalDate.now(ZONE).withDayOfMonth(1).atStartOfDay(ZONE);
-        // the aggregator ignores entries at or after the current hour
-        assumeTrue(Instant.now().truncatedTo(ChronoUnit.HOURS).isAfter(monthStart.toInstant()),
-                "first hour of a month - nothing has been completed yet");
+        // the state only contains completed days, so the entry of today is not included
+        assumeTrue(LocalDate.now(ZONE).getDayOfMonth() >= 2, "needs a completed day in the current month");
 
         TibberHistorySeries daily = new TibberHistorySeries(null);
         daily.put(monthStart.toInstant(), historyEntry("2.5000 kWh", null, null));

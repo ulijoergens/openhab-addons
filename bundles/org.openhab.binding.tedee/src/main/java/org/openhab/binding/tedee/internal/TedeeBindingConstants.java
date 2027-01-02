@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -10,7 +10,6 @@
  *
  * SPDX-License-Identifier: EPL-2.0
  */
-
 package org.openhab.binding.tedee.internal;
 
 import java.util.Set;
@@ -50,6 +49,12 @@ public final class TedeeBindingConstants {
     public static final String C_CONNECTED_LOCK = "connected-lock";
 
     public static final String C_PIN_RESULT = "pin-result";
+
+    public static final String ACTION_LOCK = "LOCK";
+    public static final String ACTION_UNLOCK = "UNLOCK";
+    public static final String ACTION_UNLOCK_NO_PULL = "UNLOCK_NO_PULL";
+    public static final String ACTION_UNLOCK_OR_PULL = "UNLOCK_OR_PULL";
+    public static final String ACTION_PULL = "PULL";
 
     public static final String C_AUTO_LOCK_ENABLED = "auto-lock-enabled";
     public static final String C_AUTO_LOCK_DELAY = "auto-lock-delay";

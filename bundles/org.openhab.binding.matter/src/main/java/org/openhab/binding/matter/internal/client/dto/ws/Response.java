@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -25,4 +25,6 @@ public class Response {
     public JsonElement result;
     public String error;
     public String errorId;
+    /** Cluster specific status code of a failed command, null if the device did not send one */
+    public Integer clusterCode;
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -214,8 +214,8 @@ public class TemplateSchemaLight extends AbstractRawSchemaLight<TemplateSchemaLi
                 binding.put(TemplateVariables.RED, rgb[0]);
                 binding.put(TemplateVariables.GREEN, rgb[1]);
                 binding.put(TemplateVariables.BLUE, rgb[2]);
-                binding.put(TemplateVariables.HUE, state.getHue().toBigDecimal());
-                binding.put(TemplateVariables.SAT, state.getSaturation().toBigDecimal());
+                binding.put(TemplateVariables.HUE, state.getHue().doubleValue());
+                binding.put(TemplateVariables.SAT, state.getSaturation().doubleValue());
             }
         }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -39,6 +39,22 @@ public class ChannelTypeUtilTest {
                 Arguments.of(Optional.of(new Quantity(1.0 / 3.0, "l")), new QuantityType<>(0.333, Units.LITRE)),
                 Arguments.of(Optional.of(new Quantity(20.123, "kWh")), new QuantityType<>(20.123, Units.KILOWATT_HOUR)),
                 Arguments.of(Optional.of(new Quantity(0.5, "l")), new QuantityType<>(0.5, Units.LITRE)));
+    }
+
+    private static Stream<Arguments> secondsToStateConversionArguments() {
+        return Stream.of(Arguments.of(Optional.empty(), UnDefType.UNDEF),
+                Arguments.of(Optional.of(0), new QuantityType<>(0, Units.SECOND)),
+                Arguments.of(Optional.of(3300), new QuantityType<>(55, Units.MINUTE)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("secondsToStateConversionArguments")
+    void secondsCanBeConvertedToState(Optional<Integer> input, State expected) {
+        // when:
+        var state = ChannelTypeUtil.secondsToState(input);
+
+        // then:
+        assertEquals(expected, state);
     }
 
     @ParameterizedTest

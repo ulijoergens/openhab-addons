@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -1947,7 +1947,11 @@ public class Clip2ThingHandler extends BaseThingHandler {
 
                 State state = Objects.requireNonNull(
                         scenes.stream().filter(s -> Objects.requireNonNullElse(s.getSceneActive(), false))
-                                .map(s -> s.getSceneState()).findAny().orElse(UnDefType.UNDEF));
+                                .map(s -> s.getSceneState()).findAny()
+                                .or(() -> scenes.stream()
+                                        .filter(s -> Objects.requireNonNullElse(s.getSmartSceneActive(), false))
+                                        .map(s -> s.getSmartSceneState()).findAny())
+                                .orElse(UnDefType.UNDEF));
 
                 // create scene channel if it is missing
                 if (getThing().getChannel(CHANNEL_2_SCENE) == null) {

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -275,6 +275,17 @@ public class MatterControllerClient extends MatterWebsocketClient {
         Object[] clusterArgs = { String.valueOf(nodeId), endpointId, clusterName, command.commandName, command.args };
         CompletableFuture<JsonElement> future = sendMessage("clusters", "command", clusterArgs);
         return future;
+    }
+
+    /**
+     * Send a command to a cluster, but fail instead of holding the command back while the node is asleep
+     *
+     * @see #clusterCommand(BigInteger, Integer, String, ClusterCommand)
+     */
+    public CompletableFuture<JsonElement> clusterCommandIfAwake(BigInteger nodeId, Integer endpointId,
+            String clusterName, ClusterCommand command) {
+        Object[] clusterArgs = { String.valueOf(nodeId), endpointId, clusterName, command.commandName, command.args };
+        return sendMessage("clusters", "commandIfAwake", clusterArgs);
     }
 
     /**

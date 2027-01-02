@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -12,11 +12,13 @@
  */
 package org.openhab.binding.amazonechocontrol.internal.dto;
 
+import org.eclipse.jdt.annotation.Nullable;
+
 /**
  * The {@link BehaviorOperationValidationResultTO} encapsulate the GSON for validation result
  *
  * @author Michael Geramb - Initial contribution
  */
 public class BehaviorOperationValidationResultTO<T> {
-    public T operationPayload;
+    public @Nullable T operationPayload;
 }

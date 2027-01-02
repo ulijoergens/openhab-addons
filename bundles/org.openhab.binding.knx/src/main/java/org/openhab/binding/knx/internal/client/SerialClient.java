@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -123,7 +123,7 @@ public class SerialClient extends AbstractKNXClient {
             // CEMI support by Calimero library, useful for newer serial devices like KNX RF sticks, kBerry,
             // etc.; default is still old EMI frame format
             if (useCemiL) {
-                return KNXNetworkLinkFT12.newCemiLink(serialPort, new TPSettings());
+                return new CustomKNXNetworkLinkFT12(serialPort, new TPSettings());
             }
 
             return new KNXNetworkLinkFT12(serialPort, new TPSettings());

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -88,25 +88,25 @@ public class HandlerPowerLevelController extends AbstractInterfaceHandler {
                 if (command.equals(IncreaseDecreaseType.INCREASE)) {
                     Integer lastPowerLevel = this.lastPowerLevel;
                     if (lastPowerLevel != null) {
-                        int newValue = lastPowerLevel++;
+                        int newValue = lastPowerLevel + 1;
                         if (newValue > 100) {
                             newValue = 100;
                         }
                         this.lastPowerLevel = newValue;
                         connection.smartHomeCommand(entityId, "setPowerLevel",
-                                Map.of(POWER_LEVEL.propertyName, newValue));
+                                Map.of(POWER_LEVEL.propertyName, newValue / 100f));
                         return true;
                     }
                 } else if (command.equals(IncreaseDecreaseType.DECREASE)) {
                     Integer lastPowerLevel = this.lastPowerLevel;
                     if (lastPowerLevel != null) {
-                        int newValue = lastPowerLevel--;
+                        int newValue = lastPowerLevel - 1;
                         if (newValue < 0) {
                             newValue = 0;
                         }
                         this.lastPowerLevel = newValue;
                         connection.smartHomeCommand(entityId, "setPowerLevel",
-                                Map.of(POWER_LEVEL.propertyName, newValue));
+                                Map.of(POWER_LEVEL.propertyName, newValue / 100f));
                         return true;
                     }
                 } else if (command.equals(OnOffType.OFF)) {

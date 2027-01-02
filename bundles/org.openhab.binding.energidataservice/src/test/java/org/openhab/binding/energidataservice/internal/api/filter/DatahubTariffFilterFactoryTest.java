@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -86,7 +86,7 @@ public class DatahubTariffFilterFactoryTest {
         assertThat(chargeTypeCodes, is(empty()));
         assertThat(notes.size(), is(equalTo(1)));
         assertThat(notes.stream().findFirst().get(), is(equalTo("Reduceret elafgift")));
-        assertThat(actual.getStart(), is(equalTo(DateQueryParameter.of(LocalDate.of(2021, 2, 1)))));
+        assertThat(actual.getStart(), is(equalTo(DateQueryParameter.of(LocalDate.of(2021, 1, 1)))));
     }
 
     @ParameterizedTest

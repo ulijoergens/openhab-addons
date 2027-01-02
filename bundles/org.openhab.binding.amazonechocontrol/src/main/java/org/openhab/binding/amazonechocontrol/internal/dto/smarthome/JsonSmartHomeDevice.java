@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -49,6 +49,11 @@ public class JsonSmartHomeDevice implements SmartHomeBaseDevice {
 
     public List<JsonSmartHomeCapability> getCapabilities() {
         return Objects.requireNonNullElse(capabilities, List.of());
+    }
+
+    public boolean isSkillDevice() {
+        DriverIdentity driverIdentity = this.driverIdentity;
+        return driverIdentity != null && "SKILL".equals(driverIdentity.namespace);
     }
 
     @Override

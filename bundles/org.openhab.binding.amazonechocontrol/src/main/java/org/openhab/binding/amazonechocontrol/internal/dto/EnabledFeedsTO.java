@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -22,7 +22,7 @@ import org.eclipse.jdt.annotation.NonNull;
  * @author Jan N. Klug - Initial contribution
  */
 public class EnabledFeedsTO {
-    public List<EnabledFeedTO> enabledFeeds = List.of();
+    public List<@NonNull EnabledFeedTO> enabledFeeds = List.of();
 
     @Override
     public @NonNull String toString() {

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -215,6 +215,8 @@ class DreameVacuumStatusTest {
                 DreameVacuumStatus.channelUpdates(Map.of("4/23", 0x1401)).get("cleaning-mode"));
         assertEquals(new StringType("SWEEPING"),
                 DreameVacuumStatus.channelUpdates(Map.of("4/23", 0x1402)).get("cleaning-mode"));
+        assertEquals(new StringType("MOPPING_AFTER_SWEEPING"),
+                DreameVacuumStatus.channelUpdates(Map.of("4/23", 0x1403)).get("cleaning-mode"));
     }
 
     @Test

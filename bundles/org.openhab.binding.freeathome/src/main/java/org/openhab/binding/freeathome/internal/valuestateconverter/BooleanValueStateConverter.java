@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -12,9 +12,12 @@
  */
 package org.openhab.binding.freeathome.internal.valuestateconverter;
 
+import java.math.BigDecimal;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.types.State;
+import org.openhab.core.types.UnDefType;
 
 /**
  * The {@link DecimalValueStateConverter} is a value converter for boolean values
@@ -27,7 +30,11 @@ public class BooleanValueStateConverter implements ValueStateConverter {
 
     @Override
     public State convertToState(String value) {
-        return OnOffType.from(value);
+        return switch (new BigDecimal(value).intValueExact()) {
+            case 0 -> OnOffType.OFF;
+            case 1 -> OnOffType.ON;
+            default -> UnDefType.UNDEF;
+        };
     }
 
     @Override

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -38,7 +38,7 @@ public final class TransitionChannelState {
     }
 
     public State getProgramRemainingTime() {
-        return ChannelTypeUtil.intToState(transition.getRemainingTime());
+        return ChannelTypeUtil.secondsToState(transition.getRemainingTime());
     }
 
     public State getProgramProgress() {

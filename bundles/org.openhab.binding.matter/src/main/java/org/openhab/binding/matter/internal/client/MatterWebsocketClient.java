@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -267,7 +267,7 @@ public class MatterWebsocketClient
                 logger.debug("result type: {} ", response.type);
                 if (response.type != ResponseType.RESULT_SUCCESS) {
                     future.completeExceptionally(new MatterRequestException(response.error,
-                            MatterErrorCode.fromErrorId(response.errorId), true));
+                            MatterErrorCode.fromErrorId(response.errorId), true, response.clusterCode));
                 } else {
                     future.complete(response.result);
                 }

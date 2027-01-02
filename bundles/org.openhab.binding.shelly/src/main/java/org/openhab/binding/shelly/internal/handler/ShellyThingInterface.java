@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -88,6 +88,12 @@ public interface ShellyThingInterface {
     boolean areChannelsCreated();
 
     State getChannelValue(String group, String channel);
+
+    /**
+     * Publish the next value the device reports for a channel even if it did not change. Until then, the last value
+     * stays available, e.g. for a refresh.
+     */
+    void publishNextUpdate(String group, String channel);
 
     boolean updateInputs(ShellySettingsStatus status);
 

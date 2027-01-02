@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2010-2026 Contributors to the openHAB project
+ * Copyright (c) 2010-2027 Contributors to the openHAB project
  *
  * See the NOTICE file(s) distributed with this work for additional
  * information.
@@ -130,6 +130,13 @@ public class FroniusBridgeHandler extends BaseBridgeHandler {
             refreshJob = null;
         }
         unregisterTlsTrustManager();
+    }
+
+    /**
+     * Returns the bridge configuration with variables such as {@code ${ENV:NAME}} resolved.
+     */
+    FroniusBridgeConfiguration getBridgeConfiguration() {
+        return getConfigAs(FroniusBridgeConfiguration.class);
     }
 
     FroniusHttpUtil getHttpUtil() {
